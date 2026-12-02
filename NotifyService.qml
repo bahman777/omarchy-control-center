@@ -671,6 +671,11 @@ Scope {
     // in the Quick Settings list instead.
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
+    // The service under another name: inside a NotifCard delegate, `svc`
+    // means the card's own (required) property, so `svc: svc` bound it to
+    // itself and every pop-up button silently did nothing.
+    readonly property var service: svc
+
     Column {
       id: stack
       width: parent.width
@@ -680,7 +685,7 @@ Scope {
         delegate: NotifCard {
           required property var modelData
           row: modelData
-          svc: svc
+          svc: popupWindow.service
           popup: true
           compact: true
           width: stack.width

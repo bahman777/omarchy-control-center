@@ -106,7 +106,7 @@ Rectangle {
           color: Qt.rgba(card.fg.r, card.fg.g, card.fg.b, 0.6)
           elide: Text.ElideRight
           font.family: Style.font.menuFamily
-          font.pixelSize: Style.font.caption
+          font.pixelSize: Style.font.bodySmall
         }
         Text {
           width: parent.width
@@ -117,7 +117,7 @@ Rectangle {
           maximumLineCount: 2
           elide: Text.ElideRight
           font.family: Style.font.menuFamily
-          font.pixelSize: Style.font.body
+          font.pixelSize: Style.font.subtitle
           font.weight: Font.DemiBold
         }
         Text {
@@ -131,7 +131,7 @@ Rectangle {
           maximumLineCount: card.compact ? 3 : 8
           elide: Text.ElideRight
           font.family: Style.font.menuFamily
-          font.pixelSize: Style.font.bodySmall
+          font.pixelSize: Style.font.body
         }
       }
 
