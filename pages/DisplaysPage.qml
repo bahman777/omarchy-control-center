@@ -625,13 +625,19 @@ CcPage {
       visible: page.textSize > 0
       icon: Icons.textSize
       title: "Text size"
-      subtitle: "Scales text in the Omarchy shell, GTK apps and terminals"
-      from: 10; to: 28; stepSize: 1; integer: true
+      subtitle: page.textSize >= 20 ? "Scales text in the Omarchy shell, GTK apps and terminals. 20 px is Omarchy's largest."
+        : "Scales text in the Omarchy shell, GTK apps and terminals"
+      // omarchy-display-text-size accepts 9-20 px and refuses anything else.
+      from: 9; to: 20; stepSize: 1; integer: true
       value: page.textSize
-      valueText: Math.round(value) + " px"
+      valueText: Math.round(current) + " px"
       onCommitted: function(v) {
-        page.textSize = Math.round(v)
-        page.cc.runner.run(["omarchy-display-text-size", String(Math.round(v))], null)
+        var px = Math.max(9, Math.min(20, Math.round(v)))
+        page.textSize = px
+        page.cc.runner.run(["omarchy-display-text-size", String(px)], function(code) {
+          if (code !== 0) page.cc.toast("Omarchy didn't accept " + px + " px")
+          refreshSoon.restart()
+        })
       }
     }
   }
