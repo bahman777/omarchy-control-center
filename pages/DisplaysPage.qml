@@ -49,9 +49,33 @@ CcPage {
       if (["monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2", "configreloaded"].indexOf(event.name) >= 0) refreshSoon.restart()
     }
   }
-  Component.onCompleted: refresh()
+  Component.onCompleted: {
+    refresh()
+    // Only notched MacBooks (14/16-inch Pro, M2-and-later Air) under Asahi.
+    cc.runner.sh('tr -d "\\0" < /sys/firmware/devicetree/base/model 2>/dev/null; echo; '
+      + 'for f in /sys/module/appledrm/parameters/show_notch /sys/module/appledrm/parameters/t6030_show_notch; do [ -r "$f" ] && cat "$f"; done', [], function(code, out) {
+      var lines = String(out).trim().split("\n")
+      var model = lines.shift() || ""
+      var notched = /MacBook Pro \((14|16)-inch/.test(model) || /MacBook Air \((13|15)-inch, M[2-9]/.test(model)
+      page.notch = !notched || lines.length === 0 ? "" : (lines.indexOf("Y") >= 0 ? "shown" : "hidden")
+    })
+  }
 
   function modeOf(m) { return m.width + "x" + m.height + "@" + Number(m.refreshRate).toFixed(2) }
+  // Scales that divide the current mode exactly (whole-pixel logical size),
+  // the same test Hyprland applies, plus the current scale so the picker
+  // always shows the real value.
+  function scales(m) {
+    var w = Number(m.width) || 0, h = Number(m.height) || 0, out = []
+    ;[1, 1.125, 1.2, 1.25, 1.333333, 1.5, 1.6, 1.666667, 1.75, 2, 2.4, 2.5, 3].forEach(function(s) {
+      var lw = w / s, lh = h / s
+      if (Math.abs(lw - Math.round(lw)) < 0.01 && Math.abs(lh - Math.round(lh)) < 0.01) out.push(s)
+    })
+    var cur = Number(m.scale) || 1
+    if (!out.some(function(s) { return Math.abs(s - cur) < 0.001 })) out.push(cur)
+    return out.sort(function(a, b) { return a - b })
+  }
+
   function modes(m) {
     var seen = {}, list = []
     ;(m.availableModes || []).forEach(function(s) {
@@ -72,6 +96,31 @@ CcPage {
     return m.name
   }
   function mirrored(m) { return !!m.mirrorOf && m.mirrorOf !== "none" }
+
+  // A display that sends no EDID (Apple's built-in panels under Asahi, some
+  // laptop panels) gives Hyprland no colour data: no primaries, no HDR.
+  function hasColourData(m) {
+    return String(m.make || "").trim() !== "" || String(m.model || "").trim() !== "" || String(m.description || "").trim() !== ""
+  }
+  // "16.0″ · 254 ppi · looks like 3072 × 1920"
+  function panelFacts(m) {
+    var parts = []
+    var wmm = Number(m.physicalWidth), hmm = Number(m.physicalHeight)
+    if (wmm > 0 && hmm > 0) {
+      var t = (m.transform || 0) % 2 === 1
+      var pxW = t ? m.height : m.width
+      parts.push((Math.sqrt(wmm * wmm + hmm * hmm) / 25.4).toFixed(1) + "″")
+      parts.push(Math.round(pxW / (wmm / 25.4)) + " ppi")
+    }
+    var sc = Number(m.scale) || 1
+    var lw = Math.round(m.width / sc), lh = Math.round(m.height / sc)
+    if ((m.transform || 0) % 2 === 1) { var x = lw; lw = lh; lh = x }
+    if (Math.abs(sc - 1) > 0.001) parts.push("looks like " + lw + " × " + lh)
+    return parts.join(" · ")
+  }
+
+  // Apple's display driver can hide the notch rows (appledrm show_notch).
+  property string notch: ""   // "hidden" | "shown" | "" (not an Apple panel)
   function currentCfg(m) {
     if (m.disabled) return { disabled: true }
     var c = { mode: modeOf(m), position: m.x + "x" + m.y, scale: m.scale }
@@ -334,6 +383,7 @@ CcPage {
       readonly property bool internal: modelData.name === page.laptop
       title: (internal ? "Built-in display" : String(modelData.make || "") + " " + String(modelData.model || "")).trim() || modelData.name
       subtitle: modelData.name + " · " + modelData.width + " × " + modelData.height + " · scale " + modelData.scale
+        + (page.panelFacts(modelData) ? " · " + page.panelFacts(modelData) : "")
         + (modelData.disabled ? " · disabled" : "") + (modelData.focused ? " · focused" : "")
 
       CcChoiceRow {
@@ -349,12 +399,12 @@ CcPage {
         title: "Scale"
         useDropdown: true
         dropdownWidth: Style.space(250)
-        options: [1, 1.25, 1.333333, 1.5, 1.6, 1.666667, 1.75, 2, 2.5, 3].map(function(s) {
-          return { value: String(s), label: Math.round(s * 100) + "%" }
+        options: page.scales(mon.modelData).map(function(s) {
+          return { value: String(s), label: (Math.round(s * 1000) / 10) + "%" }
         })
         value: {
           var best = "1", diff = 99
-          ;[1, 1.25, 1.333333, 1.5, 1.6, 1.666667, 1.75, 2, 2.5, 3].forEach(function(s) {
+          ;page.scales(mon.modelData).forEach(function(s) {
             var d = Math.abs(s - mon.modelData.scale); if (d < diff) { diff = d; best = String(s) }
           })
           return best
@@ -384,11 +434,23 @@ CcPage {
         value: /2101010/.test(String(mon.modelData.currentFormat || "")) ? "10" : "8"
         onPicked: function(v) { page.tryMonitor(mon.modelData, { bitdepth: Number(v) }) }
       }
+      CcRow {
+        visible: mon.internal && page.notch !== ""
+        title: "Notch area"
+        subtitle: page.notch === "hidden"
+          ? "Hidden: the picture starts below the notch, using the full width and every row under it"
+          : "Shown: the picture uses the full height, notch included"
+        tip: "Set by the display driver at boot (appledrm show_notch in /etc/modprobe.d)"
+      }
       CcChoiceRow {
         visible: !mon.modelData.disabled
+        readonly property bool colourData: page.hasColourData(mon.modelData)
         title: "Colour mode"
-        subtitle: "HDR needs a display that supports it"
-        options: [{ value: "auto", label: "Auto" }, { value: "srgb", label: "sRGB" }, { value: "wide", label: "Wide" }, { value: "hdr", label: "HDR" }]
+        subtitle: colourData ? "HDR needs a display that supports it"
+          : "This display reports no colour data (no EDID), so HDR and wide colour can't be set up; colours go to the panel as they are"
+        options: colourData
+          ? [{ value: "auto", label: "Auto" }, { value: "srgb", label: "sRGB" }, { value: "wide", label: "Wide" }, { value: "hdr", label: "HDR" }]
+          : [{ value: "srgb", label: "sRGB" }]
         value: { var p = String(mon.modelData.colorManagementPreset || "auto"); return p === "hdredid" ? "hdr" : (["auto", "srgb", "wide", "hdr"].indexOf(p) >= 0 ? p : "auto") }
         onPicked: function(v) { page.tryMonitor(mon.modelData, { cm: v }) }
       }
