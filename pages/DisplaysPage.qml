@@ -164,13 +164,15 @@ CcPage {
   property bool notchBusy: false
   readonly property bool notchPending: notch !== "" && notchConfigured !== "" && notchConfigured !== notch
 
-  // The option is read at boot from the initramfs (kms + modconf hooks), so it
-  // is written to /etc/modprobe.d and the boot image rebuilt. One password.
+  // The option is read at boot from the boot image (kms + modconf hooks), so it
+  // is written to /etc/modprobe.d and the image rebuilt, after a snapshot that
+  // keeps the previous image bootable from the boot menu. One password.
   function setNotch(show) {
     notchBusy = true
-    cc.runner.run(["pkexec", "sh", "-c",
-      'printf "options appledrm show_notch=%s\\n" "$1" > /etc/modprobe.d/asahi-notch.conf && mkinitcpio -P >/dev/null 2>&1',
-      "sh", show ? "1" : "0"], function(code) {
+    // tools/notch.sh: snapshot + boot-menu entry first, then the setting and
+    // the boot image Limine actually boots (limine-mkinitcpio).
+    var script = Qt.resolvedUrl("../tools/notch.sh").toString().replace(/^file:\/\//, "").replace(/\?.*$/, "")
+    cc.runner.run(["pkexec", "/bin/bash", script, show ? "1" : "0"], function(code) {
         page.notchBusy = false
         if (code === 0) {
           page.notchConfigured = show ? "shown" : "hidden"
@@ -507,7 +509,7 @@ CcPage {
       CcChoiceRow {
         visible: mon.internal && page.notch !== ""
         title: "Notch area"
-        subtitle: page.notchBusy ? "Preparing the boot image (about a minute)…"
+        subtitle: page.notchBusy ? "Taking a snapshot, then preparing the boot image (a minute or two)…"
           : page.notchPending ? "Restart to " + (page.notchConfigured === "shown" ? "use the full height, with the bar beside the notch. Full height allows only 100% or 200% scale." : "move the picture below the notch")
           : page.notch === "hidden" ? "Below the notch: the picture starts under it. Full height adds the notch strip but allows only 100% or 200% scale."
           : "Full height: the bar sits in the notch strip, its centre items beside the notch"
