@@ -113,6 +113,19 @@ Item {
     return true
   }
 
+  // Save a monitor's settings for the next start without applying them now
+  // (e.g. a notch change that only takes effect after a restart).
+  function saveMonitor(name, cfg) {
+    var clean = Spec.cleanMonitor(name, cfg)
+    if (!clean) return false
+    var next = {}
+    for (var k in monitors) next[k] = monitors[k]
+    next[name] = clean
+    monitors = next
+    persistTimer.restart()
+    return true
+  }
+
   // Glass: applied live as the plugin's global settings; `persist` saves it
   // as a preset in control-center.lua (null clears it).
   function previewGlass(values) {

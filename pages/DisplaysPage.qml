@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Hyprland
 import qs.Commons
 import qs.Ui
@@ -49,6 +50,37 @@ CcPage {
       if (["monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2", "configreloaded"].indexOf(event.name) >= 0) refreshSoon.restart()
     }
   }
+  // The panel's mode changes with the notch (3456x2160 below it, 3456x2234 full
+  // height), and full height allows only whole scales. Save the built-in
+  // display for the next boot: its own mode, scale 1 at full height, and the
+  // scale it had below the notch when switching back.
+  function saveForNotch(show) {
+    var m = null
+    for (var i = 0; i < monitors.length; i++) if (monitors[i].name === laptop) m = monitors[i]
+    if (!m) return
+    var key = keyOf(m)
+    var cfg = Object.assign({}, (cc.hypr.monitors || {})[key] || currentCfg(m))
+    var scale
+    if (show) {
+      notchScaleFile.setText(String(cfg.scale || m.scale || 1) + "\n")
+      scale = 1
+    } else {
+      var back = Number(String(notchScaleFile.text()).trim())
+      scale = isFinite(back) && back >= 1 && back <= 4 ? back : 1
+    }
+    cfg.mode = "preferred"
+    cfg.position = "0x0"
+    cfg.scale = scale
+    cc.hypr.saveMonitor(key, cfg)
+    rememberInternalScale(scale)
+  }
+  FileView {
+    id: notchScaleFile
+    path: Quickshell.env("HOME") + "/.local/state/omarchy/control-center/below-notch-scale"
+    printErrors: false
+    blockLoading: true
+  }
+
   function readNotch() {
     // Only notched MacBooks (14/16-inch Pro, M2-and-later Air) under Asahi.
     cc.runner.sh('tr -d "\\0" < /sys/firmware/devicetree/base/model 2>/dev/null; echo; '
@@ -140,7 +172,10 @@ CcPage {
       'printf "options appledrm show_notch=%s\\n" "$1" > /etc/modprobe.d/asahi-notch.conf && mkinitcpio -P >/dev/null 2>&1',
       "sh", show ? "1" : "0"], function(code) {
         page.notchBusy = false
-        if (code === 0) page.notchConfigured = show ? "shown" : "hidden"
+        if (code === 0) {
+          page.notchConfigured = show ? "shown" : "hidden"
+          page.saveForNotch(show)
+        }
         else page.cc.toast(code === 126 || code === 127 ? "Cancelled" : "Could not change the notch setting")
         page.readNotch()
       })
@@ -180,8 +215,19 @@ CcPage {
     var next = Object.assign({}, prev, change)
     tryMany([{ m: m, next: next }])
   }
+  // Omarchy restores the built-in display (lid, clamshell, reconnect) from its
+  // own saved scale; keep it in step with what Quick Settings saves.
+  function rememberInternalScale(scale) {
+    var sc = Number(scale)
+    if (!isFinite(sc) || sc < 0.25 || sc > 4) return
+    cc.runner.run(["sh", "-c", 'mkdir -p "$1" && printf "%s\\n" "$2" > "$1/internal-monitor-scale"', "sh",
+      Quickshell.env("HOME") + "/.local/state/omarchy/toggles/hypr", String(Math.round(sc * 1000) / 1000)], null)
+  }
   function keep() {
-    for (var k in trial) cc.hypr.setMonitor(k, trial[k].next, true)
+    for (var k in trial) {
+      cc.hypr.setMonitor(k, trial[k].next, true)
+      if (k === page.laptop && trial[k].next && trial[k].next.scale) rememberInternalScale(trial[k].next.scale)
+    }
     trial = ({}); countdown = 0
     cc.toast("Display settings saved")
   }
