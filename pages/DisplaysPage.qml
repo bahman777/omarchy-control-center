@@ -82,13 +82,14 @@ CcPage {
   }
 
   function readNotch() {
-    // Only notched MacBooks (14/16-inch Pro, M2-and-later Air) under Asahi.
+    // Only notched M1/M2 MacBooks (14/16-inch Pro, M2 Air) whose display driver
+    // has appledrm's show_notch; M3 and later use a different option.
     cc.runner.sh('tr -d "\\0" < /sys/firmware/devicetree/base/model 2>/dev/null; echo; '
       + 'cat /sys/module/appledrm/parameters/show_notch 2>/dev/null || echo -; '
       + 'grep -hs "^options appledrm.*show_notch=" /etc/modprobe.d/*.conf | tail -1', [], function(code, out) {
       var lines = String(out).split("\n")
       var model = lines[0] || "", running = (lines[1] || "").trim(), conf = lines[2] || ""
-      var notched = /MacBook Pro \((14|16)-inch/.test(model) || /MacBook Air \((13|15)-inch, M[2-9]/.test(model)
+      var notched = /MacBook Pro \((14|16)-inch, M[12]/.test(model) || /MacBook Air \((13|15)-inch, M2[ ,)]/.test(model)
       if (!notched || running === "-" || running === "") { page.notch = ""; return }
       page.notch = running === "Y" ? "shown" : "hidden"
       var m = /show_notch=(\S+)/.exec(conf)
