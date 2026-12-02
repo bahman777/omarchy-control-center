@@ -49,16 +49,23 @@ CcPage {
       if (["monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2", "configreloaded"].indexOf(event.name) >= 0) refreshSoon.restart()
     }
   }
-  Component.onCompleted: {
-    refresh()
+  function readNotch() {
     // Only notched MacBooks (14/16-inch Pro, M2-and-later Air) under Asahi.
     cc.runner.sh('tr -d "\\0" < /sys/firmware/devicetree/base/model 2>/dev/null; echo; '
-      + 'for f in /sys/module/appledrm/parameters/show_notch /sys/module/appledrm/parameters/t6030_show_notch; do [ -r "$f" ] && cat "$f"; done', [], function(code, out) {
-      var lines = String(out).trim().split("\n")
-      var model = lines.shift() || ""
+      + 'cat /sys/module/appledrm/parameters/show_notch 2>/dev/null || echo -; '
+      + 'grep -hs "^options appledrm.*show_notch=" /etc/modprobe.d/*.conf | tail -1', [], function(code, out) {
+      var lines = String(out).split("\n")
+      var model = lines[0] || "", running = (lines[1] || "").trim(), conf = lines[2] || ""
       var notched = /MacBook Pro \((14|16)-inch/.test(model) || /MacBook Air \((13|15)-inch, M[2-9]/.test(model)
-      page.notch = !notched || lines.length === 0 ? "" : (lines.indexOf("Y") >= 0 ? "shown" : "hidden")
+      if (!notched || running === "-" || running === "") { page.notch = ""; return }
+      page.notch = running === "Y" ? "shown" : "hidden"
+      var m = /show_notch=(\S+)/.exec(conf)
+      page.notchConfigured = m ? (/^(1|y|Y|true)$/.test(m[1]) ? "shown" : "hidden") : "hidden"
     })
+  }
+  Component.onCompleted: {
+    refresh()
+    readNotch()
   }
 
   function modeOf(m) { return m.width + "x" + m.height + "@" + Number(m.refreshRate).toFixed(2) }
@@ -120,7 +127,24 @@ CcPage {
   }
 
   // Apple's display driver can hide the notch rows (appledrm show_notch).
-  property string notch: ""   // "hidden" | "shown" | "" (not an Apple panel)
+  property string notch: ""          // running now: "hidden" | "shown" | "" (not a notched Mac)
+  property string notchConfigured: "" // what the next boot will use
+  property bool notchBusy: false
+  readonly property bool notchPending: notch !== "" && notchConfigured !== "" && notchConfigured !== notch
+
+  // The option is read at boot from the initramfs (kms + modconf hooks), so it
+  // is written to /etc/modprobe.d and the boot image rebuilt. One password.
+  function setNotch(show) {
+    notchBusy = true
+    cc.runner.run(["pkexec", "sh", "-c",
+      'printf "options appledrm show_notch=%s\\n" "$1" > /etc/modprobe.d/asahi-notch.conf && mkinitcpio -P >/dev/null 2>&1',
+      "sh", show ? "1" : "0"], function(code) {
+        page.notchBusy = false
+        if (code === 0) page.notchConfigured = show ? "shown" : "hidden"
+        else page.cc.toast(code === 126 || code === 127 ? "Cancelled" : "Could not change the notch setting")
+        page.readNotch()
+      })
+  }
   function currentCfg(m) {
     if (m.disabled) return { disabled: true }
     var c = { mode: modeOf(m), position: m.x + "x" + m.y, scale: m.scale }
@@ -434,13 +458,22 @@ CcPage {
         value: /2101010/.test(String(mon.modelData.currentFormat || "")) ? "10" : "8"
         onPicked: function(v) { page.tryMonitor(mon.modelData, { bitdepth: Number(v) }) }
       }
-      CcRow {
+      CcChoiceRow {
         visible: mon.internal && page.notch !== ""
         title: "Notch area"
-        subtitle: page.notch === "hidden"
-          ? "Hidden: the picture starts below the notch, using the full width and every row under it"
-          : "Shown: the picture uses the full height, notch included"
-        tip: "Set by the display driver at boot (appledrm show_notch in /etc/modprobe.d)"
+        subtitle: page.notchBusy ? "Preparing the boot image (about a minute)…"
+          : page.notchPending ? "Restart to " + (page.notchConfigured === "shown" ? "use the full height, with the bar beside the notch. Full height allows only 100% or 200% scale." : "move the picture below the notch")
+          : page.notch === "hidden" ? "Below the notch: the picture starts under it. Full height adds the notch strip but allows only 100% or 200% scale."
+          : "Full height: the bar sits in the notch strip, its centre items beside the notch"
+        tip: "Changing this asks for your password and rebuilds the boot image; it takes effect after a restart"
+        options: [{ value: "hidden", label: "Below notch" }, { value: "shown", label: "Full height" }]
+        value: page.notchConfigured || page.notch
+        onPicked: function(v) { if (!page.notchBusy && v !== (page.notchConfigured || page.notch)) page.setNotch(v === "shown") }
+      }
+      CcRow {
+        visible: mon.internal && page.notchPending && !page.notchBusy
+        title: "Restart needed for the notch change"
+        CcButton { text: "Restart now"; onClicked: page.cc.launch(["omarchy-system", "reboot"], 0) }
       }
       CcChoiceRow {
         visible: !mon.modelData.disabled
