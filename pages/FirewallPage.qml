@@ -114,7 +114,7 @@ CcPage {
   function ruleTitle(r) {
     var what = r.port === "any" ? "Everything" : "Port " + r.port.replace(":", "–")
     var proto = r.proto === "any" ? "" : " " + r.proto.toUpperCase()
-    var verb = r.action === "allow" ? "" : r.action === "limit" ? " (rate-limited)" : " (" + r.action + ")"
+    var verb = r.action === "allow" ? "" : r.action === "limit" ? " (rate-limited)" : r.action === "deny" ? " blocked" : r.action === "reject" ? " refused" : " (" + r.action + ")"
     return what + proto + verb
   }
   function ruleSubtitle(r) {
@@ -189,12 +189,22 @@ CcPage {
     }
   }
 
+  // Rules that let connections in, and rules that keep them out. Removing an
+  // allow rule can only narrow access; removing a deny or reject rule can widen
+  // it (the default policy, or a broader allow rule, then applies), so that is
+  // said plainly and needs a second, confirming click.
+  readonly property var allowRules: rules.filter(function(r) { return r.action === "allow" || r.action === "limit" })
+  readonly property var blockRules: rules.filter(function(r) { return r.action !== "allow" && r.action !== "limit" })
+  property string confirmKey: ""     // the block rule whose removal awaits confirmation
+  function ruleKey(r) { return page.spec(r).join(" ") }
+  Timer { id: confirmTimer; interval: 6000; onTriggered: page.confirmKey = "" }
+
   CcGroup {
     visible: page.installed
     title: "Allowed in"
-    subtitle: page.rules.length ? "" : "Nothing is allowed in beyond replies to your own connections."
+    subtitle: page.allowRules.length ? "" : "Nothing is allowed in beyond replies to your own connections."
     Repeater {
-      model: page.rules
+      model: page.allowRules
       delegate: CcRow {
         required property var modelData
         icon: modelData.iface ? Icons.vpn : modelData.from === "any" ? Icons.web : Icons.lan
@@ -202,8 +212,40 @@ CcPage {
         subtitle: page.ruleSubtitle(modelData)
         CcButton {
           text: "Remove"
-          tooltipText: "Close this again (asks for your password)"
+          tooltipText: page.inPolicy === "ACCEPT"
+            ? "Remove this rule (asks for your password). Incoming connections are still allowed by default."
+            : "Close this again (asks for your password)"
           onClicked: page.ufw([["delete"].concat(page.spec(modelData))], "Removed")
+        }
+      }
+    }
+  }
+
+  CcGroup {
+    visible: page.installed && page.blockRules.length > 0
+    title: "Blocked"
+    subtitle: "Connections these rules keep out. Removing one can let them in."
+    Repeater {
+      model: page.blockRules
+      delegate: CcRow {
+        id: blockRow
+        required property var modelData
+        readonly property bool confirming: page.confirmKey === page.ruleKey(modelData)
+        icon: Icons.firewall
+        title: page.ruleTitle(modelData)
+        subtitle: confirming
+          ? "Removing this " + (modelData.action === "reject" ? "refusal" : "block") + " may let these connections in"
+            + (page.inPolicy === "ACCEPT" ? " (incoming connections are allowed by default)" : " if another rule allows them")
+            + ". Click Remove block again to confirm."
+          : page.ruleSubtitle(modelData)
+        CcButton {
+          text: blockRow.confirming ? "Remove block" : "Remove…"
+          tooltipText: "Stop blocking these connections; this can open access (asks to confirm, then for your password)"
+          onClicked: {
+            if (!blockRow.confirming) { page.confirmKey = page.ruleKey(blockRow.modelData); confirmTimer.restart(); return }
+            page.confirmKey = ""
+            page.ufw([["delete"].concat(page.spec(blockRow.modelData))], "Block removed")
+          }
         }
       }
     }
