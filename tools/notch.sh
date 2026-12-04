@@ -1,27 +1,40 @@
 #!/bin/bash
 # Switch Apple's built-in display between "below the notch" (0) and full
 # height (1). Runs as YOU, in a visible terminal: no part of this script runs
-# as root. Only the system's own root-owned commands (snapper,
-# limine-snapper-sync, install, mv, rm, limine-mkinitcpio / mkinitcpio) are
-# run with sudo, each shown here as it runs.
+# as root. Only system commands (snapper, limine-snapper-sync, install, mktemp,
+# mv, rm, find, objcopy, cat, limine-mkinitcpio / mkinitcpio) are run with
+# sudo, each visible here as it runs.
+#
+# One transaction at a time, machine-wide: a root-owned lock in /run/lock.
 #
 # Only the appledrm `show_notch=` value in /etc/modprobe.d/asahi-notch.conf
-# changes; every other line and option in that file is kept as it is.
+# changes; every other line and option in that file is kept as it is. The file
+# is read only after the password and the snapshot, checked again just before
+# it is replaced, and replaced atomically (whole old or whole new) through a
+# uniquely named staging file.
 #
-# The option is read at boot from the boot image, so the image is rebuilt;
-# before that, a snapshot is taken and added to the boot menu, so the previous
-# kernel and boot image stay one menu entry away.
+# The option is read at boot from the boot image, so the image is rebuilt, and
+# the rebuild is VERIFIED, not taken from the tool's exit status: every boot
+# image it produced must contain exactly the config now on disk. Before that, a
+# snapshot is taken and added to the boot menu, so the previous kernel and boot
+# image stay one menu entry away.
 #
-# The file is read only after the password and the snapshot, checked again
-# just before it is replaced, and replaced atomically (whole old or whole new).
-# If the rebuild fails, the change is undone only if the file still holds
-# exactly what this script wrote; an edit someone made in between is kept.
+# If the rebuild fails or can't be verified, the change is undone (only if the
+# file still holds exactly what this script wrote; an edit someone made in
+# between is kept) and the boot image is rebuilt and verified again, so the
+# config and the next boot agree. If even that can't be verified, it says what
+# to run by hand.
+#
+# With a request id (from Quick Settings) the outcome is reported in the
+# session's runtime directory: "<id> running|done|failed <value>". "done" is
+# written only after a verified rebuild.
 #
 # `notch.sh --rewrite 0|1 < file` prints what the file would become (no
 # privileges, nothing written); it is what the switch itself uses.
 set -uo pipefail
 
 conf=/etc/modprobe.d/asahi-notch.conf
+lock=/run/lock/omarchy-asahi-notch.lock
 
 # Set show_notch on appledrm's options line, keeping everything else:
 # replace an existing value, else add it to the first `options appledrm` line,
@@ -52,13 +65,10 @@ fi
 
 [[ ${1:-} == 0 || ${1:-} == 1 ]] || { echo "usage: notch.sh 0|1 [request-id]" >&2; exit 2; }
 value=$1
-# Quick Settings passes an id, and waits for this script to report that
-# request "done" before it saves the display's scale or offers a restart.
 req=${2:-}
 [[ -z $req || $req =~ ^[A-Za-z0-9]{8,40}$ ]] || { echo "bad request id" >&2; exit 2; }
 
-# The outcome goes to the session's private runtime directory (user-owned
-# tmpfs), replaced atomically: "<id> running|done|failed <value>".
+# ------------------------------------------------------------ outcome report
 status_dir=""
 if [[ -n ${XDG_RUNTIME_DIR:-} && -d $XDG_RUNTIME_DIR && -O $XDG_RUNTIME_DIR ]]; then
   status_dir=$XDG_RUNTIME_DIR/control-center
@@ -71,46 +81,62 @@ set_status() {
     mv -f -- "$status_dir/.notch-status.$$" "$status_dir/notch-status"
 }
 
-# One change at a time.
-if [[ -n $status_dir ]]; then
-  exec 9> "$status_dir/notch.lock"
-  if ! flock -n 9; then
-    echo "Another notch change is already running; finish that one first." >&2
-    set_status failed
-    exit 7
-  fi
-fi
-
-# Temporary files this run created (and only those) are removed on exit, and
-# the request is reported failed unless the end was reached.
+# Staging files this run created (and only those) are removed on exit, and the
+# request is reported failed unless the end was reached. A closed terminal or
+# Ctrl+C ends the run the same way.
 work=""
 staged=()
 cleanup() {
   [[ -n $work ]] && rm -rf -- "$work"
   local t
-  for t in "${staged[@]}"; do sudo rm -f -- "$t" 2>/dev/null; done
+  for t in "${staged[@]}"; do sudo -n rm -f -- "$t" 2>/dev/null; done
   set_status "$outcome"
 }
 trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
 set_status running
 
-if command -v limine-mkinitcpio >/dev/null; then rebuild=(limine-mkinitcpio)
-elif command -v mkinitcpio >/dev/null; then rebuild=(mkinitcpio -P)
-else echo "No supported boot image tool (limine-mkinitcpio or mkinitcpio)" >&2; exit 3
+# ------------------------------------------------------------ boot image tool
+esp=""
+if command -v limine-mkinitcpio >/dev/null; then
+  rebuild=(limine-mkinitcpio)
+  esp=$(. /etc/default/limine 2>/dev/null; printf '%s' "${ESP_PATH:-}")
+  [[ $esp == /* && -d $esp ]] || { echo "Limine's ESP_PATH (/etc/default/limine) isn't set; can't verify the boot image" >&2; exit 3; }
+elif command -v mkinitcpio >/dev/null; then
+  rebuild=(mkinitcpio -P)
+else
+  echo "No supported boot image tool (limine-mkinitcpio or mkinitcpio)" >&2; exit 3
+fi
+for t in lsinitcpio objcopy; do
+  command -v "$t" >/dev/null || { echo "$t is needed to verify the boot image" >&2; exit 3; }
+done
+
+echo "Notch area: $([[ $value == 1 ]] && echo "full height" || echo "below the notch") (after a restart)"
+echo
+sudo -v || exit 1
+
+# ------------------------------------------------------------ machine-wide lock
+# A root-owned lock file in /run/lock, held through a read-only descriptor, so
+# every administrator's run of this action waits its turn on the same lock.
+if ! sudo test -f "$lock"; then
+  sudo install -m 644 -o root -g root /dev/null "$lock" 2>/dev/null || true
+fi
+if ! exec 9< "$lock" || ! flock -n 9; then
+  echo "Another notch change is already running on this machine; finish that one first." >&2
+  exit 7
 fi
 
-# Another file setting the same option would make the result depend on load
-# order; stop rather than guess.
-others=$(grep -lsE '^[[:space:]]*options[[:space:]]+appledrm([[:space:]].*)?[[:space:]]show_notch=' /etc/modprobe.d/*.conf | grep -vxF "$conf" || true)
+# Another file setting the same option (by any other name) would make the
+# result depend on load order; stop rather than guess. A same-named file in
+# /usr/lib or /run is overridden by the one in /etc.
+others=$(grep -lsE '^[[:space:]]*options[[:space:]]+appledrm([[:space:]].*)?[[:space:]]show_notch=' \
+  /etc/modprobe.d/*.conf /run/modprobe.d/*.conf /usr/lib/modprobe.d/*.conf |
+  grep -vE "/$(basename -- "$conf")\$" || true)
 if [[ -n $others ]]; then
   echo "show_notch is also set in: $others" >&2
   echo "Remove it there first, so only $conf decides." >&2
   exit 5
 fi
-
-echo "Notch area: $([[ $value == 1 ]] && echo "full height" || echo "below the notch") (after a restart)"
-echo
-sudo -v || exit 1
 
 if command -v snapper >/dev/null && sudo snapper -c root list >/dev/null 2>&1; then
   echo "Taking a snapshot first…"
@@ -118,8 +144,8 @@ if command -v snapper >/dev/null && sudo snapper -c root list >/dev/null 2>&1; t
   if command -v limine-snapper-sync >/dev/null; then sudo limine-snapper-sync || exit 1; fi
 fi
 
-# Read the live file only now, after the password and the snapshot, right
-# before changing it.
+# ------------------------------------------------------------ the config
+# Read the live file only now, after the password, the lock and the snapshot.
 work=$(mktemp -d) || exit 1
 had_old=0
 if [[ -e $conf ]]; then
@@ -130,11 +156,10 @@ else
 fi
 rewrite "$value" < "$work/old" > "$work/new" || exit 1
 
-# Is the file still what was read (or still absent)?
 unchanged_since_read() {
   if (( had_old )); then cmp -s -- "$work/old" "$conf"; else [[ ! -e $conf ]]; fi
 }
-# Copy $1 to a new, uniquely named temporary file next to the config
+# Copy $1 to a new, uniquely named staging file next to the config
 # (".asahi-notch.conf.XXXXXX": hidden and not *.conf, so modprobe never reads
 # it); its name is left in $tmp.
 stage() {
@@ -142,14 +167,10 @@ stage() {
   staged+=("$tmp")
   sudo install -m 644 -o root -g root -- "$1" "$tmp"
 }
-# Replace the file atomically with $1: staged next to it, then renamed into
-# place, so it only ever holds whole old or whole new contents.
 put() {
   stage "$1" && sudo mv -f -- "$tmp" "$conf"
 }
-# Undo this script's change, and only that: if the file no longer holds
-# exactly what this script wrote, someone else has changed it since, and it is
-# left alone.
+# Undo this script's change, and only that.
 restore() {
   if ! cmp -s -- "$work/new" "$conf"; then
     echo "$conf was changed by someone else after this script wrote it; it was left as it is." >&2
@@ -161,18 +182,46 @@ restore() {
     sudo rm -f -- "$conf" && [[ ! -e $conf ]]
   fi
 }
-restore_report() {
-  local rc=$1 what=$2
-  if (( rc == 0 )); then echo "$what" >&2; return; fi
-  (( rc == 2 )) || echo "Could NOT put $conf back as it was." >&2
-  if (( had_old )); then
-    echo "Before this script changed it, it read:" >&2
-    sed 's/^/    /' "$work/old" >&2
+
+# ------------------------------------------------------------ the boot image
+# Rebuild, then check every image the rebuild produced: each must contain
+# exactly the config now on disk (or none, if there is no config file).
+rebuild_verified() {
+  : > "$work/stamp"; sleep 1
+  echo "Rebuilding the boot image…"
+  sudo "${rebuild[@]}" || echo "The rebuild reported an error; checking the images anyway…" >&2
+  echo "Checking the new boot image…"
+  local images=() img got
+  if [[ -n $esp ]]; then
+    mapfile -t images < <(sudo find "$esp/EFI/Linux" -maxdepth 1 -type f -name '*.efi' -newer "$work/stamp" 2>/dev/null)
   else
-    echo "It did not exist before this script created it." >&2
+    mapfile -t images < <(sudo find /boot -maxdepth 1 -type f -name 'initramfs-*.img' -newer "$work/stamp" 2>/dev/null)
   fi
+  if (( ${#images[@]} == 0 )); then
+    echo "No new boot image was produced." >&2
+    return 1
+  fi
+  for img in "${images[@]}"; do
+    rm -rf -- "$work/img"; mkdir -p -- "$work/img/x"
+    if [[ $img == *.efi ]]; then
+      sudo objcopy -O binary --only-section=.initrd -- "$img" "$work/img/initrd" &&
+        sudo chown "$(id -u):$(id -g)" -- "$work/img/initrd" || { echo "Could not read $img" >&2; return 1; }
+    else
+      sudo cat -- "$img" > "$work/img/initrd" || { echo "Could not read $img" >&2; return 1; }
+    fi
+    (cd "$work/img/x" && lsinitcpio -x ../initrd >/dev/null 2>&1) || { echo "Could not unpack $img" >&2; return 1; }
+    got="$work/img/x${conf}"
+    if [[ -e $conf ]]; then
+      cmp -s -- "$got" "$conf" || { echo "$img does not contain the current $conf" >&2; return 1; }
+    else
+      [[ ! -e $got ]] || { echo "$img still contains a $conf" >&2; return 1; }
+    fi
+    echo "  $img: ok"
+  done
+  rm -rf -- "$work/img"
 }
 
+wrote=0
 if cmp -s -- "$work/old" "$work/new"; then
   echo "$conf already has show_notch=$value."
 else
@@ -184,7 +233,6 @@ else
     echo "Could not write $conf; nothing was changed." >&2
     exit 1
   fi
-  # Last check just before the rename: still nobody else's edit to overwrite.
   if ! unchanged_since_read; then
     echo "$conf changed while this script was writing; nothing was changed. Run it again." >&2
     exit 6
@@ -192,18 +240,35 @@ else
   if ! sudo mv -f -- "$tmp" "$conf" || ! cmp -s -- "$work/new" "$conf"; then
     if unchanged_since_read; then echo "Could not write $conf; nothing was changed." >&2; exit 1; fi
     echo "Could not write $conf." >&2
-    restore; restore_report $? "It was left as it was."
+    restore || true
     exit 1
   fi
+  wrote=1
 fi
 
-echo "Rebuilding the boot image…"
-if ! sudo "${rebuild[@]}"; then
-  echo "Boot image rebuild failed." >&2
-  if cmp -s -- "$work/old" "$work/new"; then exit 4; fi   # nothing was written
-  restore; restore_report $? "$conf was put back as it was; the notch setting is unchanged."
+if ! rebuild_verified; then
+  echo "The boot image could not be verified." >&2
+  if (( ! wrote )); then exit 4; fi
+  if restore; then
+    echo "$conf was put back as it was; rebuilding the boot image with it…" >&2
+    if rebuild_verified; then
+      echo "The boot image matches the previous setting again; nothing changed." >&2
+    else
+      echo "The boot image could NOT be verified after putting the setting back." >&2
+      echo "Rebuild it by hand before restarting:  sudo ${rebuild[*]}" >&2
+    fi
+  else
+    if (( had_old )); then
+      echo "Before this script changed $conf, it read:" >&2
+      sed 's/^/    /' "$work/old" >&2
+    else
+      echo "$conf did not exist before this script created it." >&2
+    fi
+    echo "Fix it, then rebuild the boot image before restarting:  sudo ${rebuild[*]}" >&2
+  fi
   exit 4
 fi
+
 outcome=done
 echo
-echo "Done. Restart to use the new setting."
+echo "Done. The boot image was checked. Restart to use the new setting."

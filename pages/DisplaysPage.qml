@@ -175,6 +175,14 @@ CcPage {
   // directory, and only "done" (written after the boot image was rebuilt)
   // saves the display's scale and offers a restart.
   property string notchState: ""     // this request: "" | "running" | "done" | "failed"
+  // The value of the last run the script reported "done" this session (its
+  // boot image was rebuilt and checked): "0" | "1" | "". Restart is offered only
+  // when it matches what the boot configuration now says.
+  readonly property string notchVerified: {
+    var st = String(notchStatusFile.text() || "").trim().split(/\s+/)
+    return st.length === 3 && st[1] === "done" && (st[2] === "0" || st[2] === "1") ? st[2] : ""
+  }
+  readonly property bool notchVerifiedMatches: notchVerified !== "" && (notchVerified === "1" ? "shown" : "hidden") === notchConfigured
   property bool notchFailed: false
   readonly property bool notchBusy: notchRequestId() !== "" && notchState !== "done" && notchState !== "failed"
   function notchRequestId() {
@@ -580,6 +588,7 @@ CcPage {
         title: "Notch area"
         subtitle: page.notchBusy ? "Finish in the terminal: a snapshot, then the boot image (a minute or two)…"
           : page.notchFailed ? "The last change didn't complete (see its terminal), so there is nothing to restart for."
+          : page.notchPending && !page.notchVerifiedMatches ? "The boot configuration differs from the running display, but no checked rebuild was recorded."
           : page.notchPending ? "Restart to " + (page.notchConfigured === "shown" ? "use the full height, with the bar beside the notch. Full height allows only 100% or 200% scale." : "move the picture below the notch")
           : page.notch === "hidden" ? "Below the notch: the picture starts under it. Full height adds the notch strip but allows only 100% or 200% scale."
           : "Full height: the bar sits in the notch strip, its centre items beside the notch"
@@ -589,8 +598,15 @@ CcPage {
         onPicked: function(v) { if (!page.notchBusy && v !== (page.notchConfigured || page.notch)) page.setNotch(v === "shown") }
       }
       CcRow {
-        // Only after the script reported the boot image rebuilt.
-        visible: mon.internal && page.notchPending && !page.notchBusy && !page.notchFailed
+        // Set, but never confirmed: rebuild the boot image for it and check it.
+        visible: mon.internal && page.notchPending && !page.notchBusy && !page.notchVerifiedMatches
+        title: "Boot image not checked for this setting"
+        subtitle: "Rebuild it and check it before restarting"
+        CcButton { text: "Rebuild and check"; tooltipText: "Opens a terminal that asks for your password"; onClicked: page.setNotch(page.notchConfigured === "shown") }
+      }
+      CcRow {
+        // Only after the script reported the boot image rebuilt and checked.
+        visible: mon.internal && page.notchPending && !page.notchBusy && !page.notchFailed && page.notchVerifiedMatches
         title: "Restart needed for the notch change"
         CcButton { text: "Restart now"; onClicked: page.cc.launch(["omarchy-system", "reboot"], 0) }
       }
