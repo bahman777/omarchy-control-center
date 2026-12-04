@@ -143,7 +143,7 @@ function savedLua(values) {
 // can take its tint from the wallpaper's colours (see tools/wallpaper-palette.py).
 var BORDER_DEFAULTS = {
   style: "glass",          // "glass" or "own" (leave the config's border alone)
-  mode: "travel",          // "travel" (light circles), "sparkle" (random sparks), "still"
+  mode: "travel",          // "travel" (light circles), "sparkle" (random sparks), "lit" (fixed light from the top-left), "still"
   sparkRate: 20,           // sparkle: sparks per minute, on average
   sparkSize: "medium",     // "small" (1 point lit), "medium" (3), "large" (5)
   sparkHold: 0.6,          // seconds a spark stays lit before it fades
@@ -164,7 +164,7 @@ function cleanBorder(b) {
   b = b || {}
   var d = BORDER_DEFAULTS, o = {}
   o.style = b.style === "own" ? "own" : "glass"
-  o.mode = b.mode === "sparkle" || b.mode === "still" ? b.mode : "travel"
+  o.mode = b.mode === "sparkle" || b.mode === "still" || b.mode === "lit" ? b.mode : "travel"
   o.sparkColor = b.sparkColor === "wallpaper" ? "wallpaper" : "white"
   function num(v, lo, hi, def) { var x = Number(v); return isFinite(x) ? Math.max(lo, Math.min(hi, x)) : def }
   function rgb(v, def) { var x = typeof v === "string" ? parseInt(v.replace(/^#|^0x/i, ""), 16) : Number(v); return isFinite(x) && x >= 0 && x <= 0xFFFFFF ? Math.floor(x) : def }
@@ -231,8 +231,26 @@ function borderColors(b) {
   var gh = glintHex(b)
   var g = "rgba(" + gh + alphaHex(b.glint) + ")"
   var e = "rgba(" + mixHex(gh, t[0], 0.5) + alphaHex(b.glint * 0.6) + ")"
+  if (b.mode === "lit") return litStops(b)
   if (b.mode !== "travel") return rimStops(b)
   return b.glintLength === "long" ? [r1, r2, e, g, g, e, r2, r1] : [r1, r2, r1, g, e, r1, r2, r1]
+}
+
+// Lit edge: light falls from the top-left, the same side as hyprglass's
+// bevel light (bevel_angle 315), so the border and the glass agree. With the
+// gradient at 45 degrees the first stop is the top-left corner and the last
+// the bottom-right. A bright specular edge, a thin frosted rim along the
+// sides, and a soft second reflection where the light leaves the pane, as on
+// Apple's glass. It doesn't move: focus changes fade it in and out (Hyprland's
+// "border" animation) instead of flashing.
+function litStops(b) {
+  b = cleanBorder(b)
+  var t = rimTones(b), gh = glintHex(b)
+  function c(hex, a) { return "rgba(" + hex + alphaHex(a) + ")" }
+  var hi = c(gh, b.glint), soft = c(mixHex(gh, t[0], 0.35), b.glint * 0.6)
+  var rim = c(t[0], b.rimStrength), deep = c(t[1], b.rimStrength * 0.7)
+  var back = c(mixHex(gh, t[1], 0.5), b.glint * 0.4)
+  return [hi, soft, rim, rim, deep, deep, rim, rim, back, soft]
 }
 
 // Sparkle: the rim with a spark centred at stop `pos` (0-9): a bright core

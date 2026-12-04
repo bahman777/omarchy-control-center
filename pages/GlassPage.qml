@@ -323,8 +323,9 @@ CcPage {
       visible: page.bwork.style === "glass"
       title: "Movement"
       subtitle: page.bwork.mode === "sparkle" ? "Sparks light up here and there, as if light caught the glass"
+        : page.bwork.mode === "lit" ? "Light falls on the pane from the top-left, like Apple's glass; no movement"
         : page.bwork.mode === "still" ? "A still frosted rim, no moving light" : "A light circles the window"
-      options: [{ value: "travel", label: "Travelling" }, { value: "sparkle", label: "Sparkle" }, { value: "still", label: "Still" }]
+      options: [{ value: "travel", label: "Travelling" }, { value: "sparkle", label: "Sparkle" }, { value: "lit", label: "Lit edge" }, { value: "still", label: "Still" }]
       value: page.bwork.mode
       onPicked: function(val) { page.bset("mode", val) }
     }
@@ -431,8 +432,9 @@ CcPage {
     }
     CcSliderRow {
       visible: page.bwork.style === "glass" && page.bwork.mode !== "still"
-      title: page.bwork.mode === "sparkle" ? "Spark brightness" : "Glint"
-      subtitle: page.bwork.mode === "sparkle" ? "How bright each spark gets" : "Brightness of the travelling light"
+      title: page.bwork.mode === "sparkle" ? "Spark brightness" : page.bwork.mode === "lit" ? "Highlight" : "Glint"
+      subtitle: page.bwork.mode === "sparkle" ? "How bright each spark gets"
+        : page.bwork.mode === "lit" ? "Brightness of the lit top-left edge" : "Brightness of the travelling light"
       from: 0; to: 1; stepSize: 0.01
       value: page.bwork.glint
       valueText: Math.round(current * 100) + "%"

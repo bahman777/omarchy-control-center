@@ -22,7 +22,7 @@ Rectangle {
   property bool hasCursor: false
   function ccActivate() { svc.activate(row.id) }
 
-  readonly property color fg: popup ? Color.popups.text : Color.menu.text
+  readonly property color fg: popup ? Color.notifications.text : Color.menu.text
   readonly property bool critical: row.urgency === 2
 
   width: parent ? parent.width : Style.space(380)
@@ -30,10 +30,12 @@ Rectangle {
   height: implicitHeight
   radius: Style.cornerRadius > 0 ? Style.space(14) : 0
   color: popup
-    ? Qt.rgba(Color.popups.background.r, Color.popups.background.g, Color.popups.background.b, Math.max(0.96, Color.popups.background.a))
+    // Pop-ups follow the theme's [notifications] colours, alpha included, like
+    // Omarchy's own notifications (glass themes blur the layer behind them).
+    ? Color.notifications.background
     : Qt.rgba(fg.r, fg.g, fg.b, hover.containsMouse || hasCursor ? 0.10 : 0.06)
   border.width: hasCursor ? 2 : (popup ? 1 : 0)
-  border.color: hasCursor ? Color.accent : (critical ? Color.urgent : Color.popups.border)
+  border.color: hasCursor ? Color.accent : (critical ? Color.urgent : (popup ? Color.notifications.border : Color.popups.border))
 
   function ago(ms) {
     var s = Math.max(0, Math.round((Date.now() - ms) / 1000))
