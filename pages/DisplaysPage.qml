@@ -170,12 +170,60 @@ CcPage {
   // is written to /etc/modprobe.d and the image rebuilt, after a snapshot that
   // keeps the previous image bootable from the boot menu. tools/notch.sh does
   // this in a terminal, as the user: nothing of the plugin runs as root, only
-  // the system's own commands through sudo, in view. The request is noted so
-  // the display's saved scale follows once the new setting is in place.
+  // the system's own commands through sudo, in view. Each request gets an id;
+  // the script reports "<id> running|done|failed" in the session's runtime
+  // directory, and only "done" (written after the boot image was rebuilt)
+  // saves the display's scale and offers a restart.
+  property string notchState: ""     // this request: "" | "running" | "done" | "failed"
+  property bool notchFailed: false
+  readonly property bool notchBusy: notchRequestId() !== "" && notchState !== "done" && notchState !== "failed"
+  function notchRequestId() {
+    var f = String(notchRequestFile.text() || "").trim().split(/\s+/)
+    return f.length >= 2 && /^[A-Za-z0-9]{8,40}$/.test(f[0]) && (f[1] === "0" || f[1] === "1") ? f[0] : ""
+  }
+  // When the request was made ("<id> <value> <ms>"), so reopening the panel
+  // doesn't restart the wait for the terminal to open.
+  function notchAskedAt() {
+    var f = String(notchRequestFile.text() || "").trim().split(/\s+/)
+    var t = f.length >= 3 ? Number(f[2]) : 0
+    return isFinite(t) ? t : 0
+  }
   function setNotch(show) {
-    notchRequestFile.setText(show ? "1\n" : "0\n")
+    if (notchBusy) return
+    var id = ""
+    for (var i = 0; i < 16; i++) id += "abcdefghijklmnopqrstuvwxyz0123456789".charAt(Math.floor(Math.random() * 36))
+    notchState = "running"
+    notchFailed = false
+    notchRequestFile.setText(id + " " + (show ? "1" : "0") + " " + Date.now() + "\n")
     var script = Qt.resolvedUrl("../tools/notch.sh").toString().replace(/^file:\/\//, "").replace(/\?.*$/, "")
-    cc.launchTerminal("bash '" + decodeURIComponent(script).replace(/'/g, "'\\''") + "' " + (show ? "1" : "0"))
+    cc.launchTerminal("bash '" + decodeURIComponent(script).replace(/'/g, "'\\''") + "' " + (show ? "1" : "0") + " " + id)
+  }
+  // A run that ended without reporting (its terminal was closed) no longer
+  // holds the lock: treat its request as failed instead of waiting forever.
+  Timer {
+    interval: 3000; repeat: true
+    running: page.notchBusy && !!Quickshell.env("XDG_RUNTIME_DIR")
+    onTriggered: page.cc.runner.run(["flock", "-n", Quickshell.env("XDG_RUNTIME_DIR") + "/control-center/notch.lock", "true"], function(code) {
+      if (code !== 0 || !page.notchBusy) return       // the script holds the lock: still running
+      var st = String(notchStatusFile.text() || "").trim().split(/\s+/)
+      var started = st.length === 3 && st[0] === page.notchRequestId()
+      // Not started yet (the terminal is still opening): give it two minutes.
+      if (!started && Date.now() - page.notchAskedAt() < 120000) return
+      if (started && st[1] !== "running") { page.finishNotchRequest(); return }
+      page.notchState = "failed"; page.notchFailed = true
+      notchRequestFile.setText("")
+      page.cc.toast(started ? "The notch change stopped before finishing; see its terminal"
+                            : "The notch change didn't start")
+      page.readNotch()
+    })
+  }
+  FileView {
+    id: notchStatusFile
+    path: Quickshell.env("XDG_RUNTIME_DIR") ? Quickshell.env("XDG_RUNTIME_DIR") + "/control-center/notch-status" : ""
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: page.finishNotchRequest()
   }
   FileView {
     id: notchRequestFile
@@ -183,14 +231,25 @@ CcPage {
     printErrors: false
     blockLoading: true
   }
-  // Once the boot configuration shows the requested setting, save the
-  // display's scale for it (once) and forget the request.
+  // When the script reports this request finished: on "done" save the
+  // display's scale for the new setting (once), on "failed" say so; then forget
+  // the request and re-read what the boot configuration says.
   function finishNotchRequest() {
-    var want = String(notchRequestFile.text() || "").trim()
-    if ((want !== "0" && want !== "1") || notchConfigured === "" || monitors.length === 0) return
-    if ((want === "1" ? "shown" : "hidden") !== notchConfigured) return
+    var id = notchRequestId()
+    if (id === "") return
+    var st = String(notchStatusFile.text() || "").trim().split(/\s+/)
+    if (st.length !== 3 || st[0] !== id) return
+    notchState = st[1]
+    if (st[1] === "running") return
+    if (st[1] === "done") {
+      if (monitors.length === 0) return            // save once the displays are known
+      saveForNotch(st[2] === "1")
+    } else {
+      notchFailed = true
+      cc.toast("The notch change didn't complete; see its terminal")
+    }
     notchRequestFile.setText("")
-    saveForNotch(want === "1")
+    readNotch()
   }
   function currentCfg(m) {
     if (m.disabled) return { disabled: true }
@@ -519,16 +578,19 @@ CcPage {
       CcChoiceRow {
         visible: mon.internal && page.notch !== ""
         title: "Notch area"
-        subtitle: page.notchPending ? "Restart to " + (page.notchConfigured === "shown" ? "use the full height, with the bar beside the notch. Full height allows only 100% or 200% scale." : "move the picture below the notch")
+        subtitle: page.notchBusy ? "Finish in the terminal: a snapshot, then the boot image (a minute or two)…"
+          : page.notchFailed ? "The last change didn't complete (see its terminal), so there is nothing to restart for."
+          : page.notchPending ? "Restart to " + (page.notchConfigured === "shown" ? "use the full height, with the bar beside the notch. Full height allows only 100% or 200% scale." : "move the picture below the notch")
           : page.notch === "hidden" ? "Below the notch: the picture starts under it. Full height adds the notch strip but allows only 100% or 200% scale."
           : "Full height: the bar sits in the notch strip, its centre items beside the notch"
         tip: "Changing this opens a terminal that asks for your password, takes a snapshot and rebuilds the boot image; it takes effect after a restart"
         options: [{ value: "hidden", label: "Below notch" }, { value: "shown", label: "Full height" }]
         value: page.notchConfigured || page.notch
-        onPicked: function(v) { if (v !== (page.notchConfigured || page.notch)) page.setNotch(v === "shown") }
+        onPicked: function(v) { if (!page.notchBusy && v !== (page.notchConfigured || page.notch)) page.setNotch(v === "shown") }
       }
       CcRow {
-        visible: mon.internal && page.notchPending
+        // Only after the script reported the boot image rebuilt.
+        visible: mon.internal && page.notchPending && !page.notchBusy && !page.notchFailed
         title: "Restart needed for the notch change"
         CcButton { text: "Restart now"; onClicked: page.cc.launch(["omarchy-system", "reboot"], 0) }
       }

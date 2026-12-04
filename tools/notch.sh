@@ -50,8 +50,49 @@ if [[ ${1:-} == --rewrite ]]; then
   exit 0
 fi
 
-[[ ${1:-} == 0 || ${1:-} == 1 ]] || { echo "usage: notch.sh 0|1" >&2; exit 2; }
+[[ ${1:-} == 0 || ${1:-} == 1 ]] || { echo "usage: notch.sh 0|1 [request-id]" >&2; exit 2; }
 value=$1
+# Quick Settings passes an id, and waits for this script to report that
+# request "done" before it saves the display's scale or offers a restart.
+req=${2:-}
+[[ -z $req || $req =~ ^[A-Za-z0-9]{8,40}$ ]] || { echo "bad request id" >&2; exit 2; }
+
+# The outcome goes to the session's private runtime directory (user-owned
+# tmpfs), replaced atomically: "<id> running|done|failed <value>".
+status_dir=""
+if [[ -n ${XDG_RUNTIME_DIR:-} && -d $XDG_RUNTIME_DIR && -O $XDG_RUNTIME_DIR ]]; then
+  status_dir=$XDG_RUNTIME_DIR/control-center
+  mkdir -p -m 700 -- "$status_dir" || status_dir=""
+fi
+outcome=failed
+set_status() {
+  [[ -n $req && -n $status_dir ]] || return 0
+  printf '%s %s %s\n' "$req" "$1" "$value" > "$status_dir/.notch-status.$$" &&
+    mv -f -- "$status_dir/.notch-status.$$" "$status_dir/notch-status"
+}
+
+# One change at a time.
+if [[ -n $status_dir ]]; then
+  exec 9> "$status_dir/notch.lock"
+  if ! flock -n 9; then
+    echo "Another notch change is already running; finish that one first." >&2
+    set_status failed
+    exit 7
+  fi
+fi
+
+# Temporary files this run created (and only those) are removed on exit, and
+# the request is reported failed unless the end was reached.
+work=""
+staged=()
+cleanup() {
+  [[ -n $work ]] && rm -rf -- "$work"
+  local t
+  for t in "${staged[@]}"; do sudo rm -f -- "$t" 2>/dev/null; done
+  set_status "$outcome"
+}
+trap cleanup EXIT
+set_status running
 
 if command -v limine-mkinitcpio >/dev/null; then rebuild=(limine-mkinitcpio)
 elif command -v mkinitcpio >/dev/null; then rebuild=(mkinitcpio -P)
@@ -80,8 +121,6 @@ fi
 # Read the live file only now, after the password and the snapshot, right
 # before changing it.
 work=$(mktemp -d) || exit 1
-tmp="$conf.control-center-tmp"   # not *.conf, so modprobe never reads it
-trap 'rm -rf "$work"; sudo rm -f -- "$tmp" 2>/dev/null' EXIT
 had_old=0
 if [[ -e $conf ]]; then
   had_old=1
@@ -95,10 +134,18 @@ rewrite "$value" < "$work/old" > "$work/new" || exit 1
 unchanged_since_read() {
   if (( had_old )); then cmp -s -- "$work/old" "$conf"; else [[ ! -e $conf ]]; fi
 }
-# Replace the file atomically with $1: a temporary file next to it, renamed
-# into place, so it only ever holds whole old or whole new contents.
+# Copy $1 to a new, uniquely named temporary file next to the config
+# (".asahi-notch.conf.XXXXXX": hidden and not *.conf, so modprobe never reads
+# it); its name is left in $tmp.
+stage() {
+  tmp=$(sudo mktemp -- "$(dirname -- "$conf")/.$(basename -- "$conf").XXXXXX") || return 1
+  staged+=("$tmp")
+  sudo install -m 644 -o root -g root -- "$1" "$tmp"
+}
+# Replace the file atomically with $1: staged next to it, then renamed into
+# place, so it only ever holds whole old or whole new contents.
 put() {
-  sudo install -m 644 -o root -g root -- "$1" "$tmp" && sudo mv -f -- "$tmp" "$conf"
+  stage "$1" && sudo mv -f -- "$tmp" "$conf"
 }
 # Undo this script's change, and only that: if the file no longer holds
 # exactly what this script wrote, someone else has changed it since, and it is
@@ -133,7 +180,7 @@ else
     echo "$conf changed while this script was starting; nothing was written. Run it again." >&2
     exit 6
   fi
-  if ! sudo install -m 644 -o root -g root -- "$work/new" "$tmp"; then
+  if ! stage "$work/new"; then
     echo "Could not write $conf; nothing was changed." >&2
     exit 1
   fi
@@ -157,5 +204,6 @@ if ! sudo "${rebuild[@]}"; then
   restore; restore_report $? "$conf was put back as it was; the notch setting is unchanged."
   exit 4
 fi
+outcome=done
 echo
 echo "Done. Restart to use the new setting."
