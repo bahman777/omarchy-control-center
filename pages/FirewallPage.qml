@@ -131,6 +131,9 @@ CcPage {
   property string newProto: "tcp"
   property string newFrom: "lan"
   readonly property string portText: portField.text.trim()
+  // "Local network" with no local network detected must not quietly become
+  // "anywhere": the rule is refused until one appears or Anywhere is chosen.
+  readonly property bool fromValid: newFrom === "any" || lans.length > 0
   readonly property bool portValid: {
     var m = portText.match(/^(\d{1,5})(?:[:-](\d{1,5}))?$/)
     if (!m) return false
@@ -138,11 +141,11 @@ CcPage {
     return a >= 1 && b <= 65535 && a <= b
   }
   function addRule() {
-    if (!portValid) return
+    if (!portValid || !fromValid) return
     var port = portText.replace("-", ":")
     var range = port.indexOf(":") > 0
     var protos = newProto === "both" ? (range ? ["tcp", "udp"] : [""]) : [newProto]
-    var froms = newFrom === "lan" && lans.length ? lans : ["any"]
+    var froms = newFrom === "any" ? ["any"] : lans.slice()
     var lists = []
     protos.forEach(function(p) {
       froms.forEach(function(f) {
@@ -229,14 +232,14 @@ CcPage {
     }
     CcChoiceRow {
       title: "From"
-      subtitle: page.newFrom === "lan" ? (page.lans.length ? page.lans.join(", ") : "No local network right now: anywhere") : "Any address, including the internet"
+      subtitle: page.newFrom === "lan" ? (page.lans.length ? page.lans.join(", ") : "No local network detected. Connect to one, or choose Anywhere to open it to every address") : "Any address, including the internet"
       options: [{ value: "lan", label: "Local network" }, { value: "any", label: "Anywhere" }]
       value: page.newFrom
       onPicked: function(v) { page.newFrom = v }
     }
     CcRow {
-      title: page.portValid ? "Allow port " + page.portText + (page.newProto === "both" ? "" : " " + page.newProto.toUpperCase()) : "Enter a port to open"
-      CcButton { text: "Open port"; enabled: page.portValid && !page.busy; onClicked: page.addRule() }
+      title: !page.fromValid ? "No local network to allow it from" : page.portValid ? "Allow port " + page.portText + (page.newProto === "both" ? "" : " " + page.newProto.toUpperCase()) : "Enter a port to open"
+      CcButton { text: "Open port"; enabled: page.portValid && page.fromValid && !page.busy; onClicked: page.addRule() }
     }
   }
 }

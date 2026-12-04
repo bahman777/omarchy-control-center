@@ -28,6 +28,7 @@ CcPage {
   function refresh() {
     cc.runner.run(["hyprctl", "monitors", "all", "-j"], function(code, out) {
       try { page.monitors = JSON.parse(out) } catch (e) {}
+      if (page) page.finishNotchRequest()
     })
     cc.runner.run(["omarchy-hyprland-monitor-laptop"], function(code, out) { page.laptop = String(out).trim() })
     cc.runner.run(["brightnessctl", "-m", "-c", "backlight"], function(code, out) {
@@ -94,6 +95,7 @@ CcPage {
       page.notch = running === "Y" ? "shown" : "hidden"
       var m = /show_notch=(\S+)/.exec(conf)
       page.notchConfigured = m ? (/^(1|y|Y|true)$/.test(m[1]) ? "shown" : "hidden") : "hidden"
+      if (page) page.finishNotchRequest()
     })
   }
   Component.onCompleted: {
@@ -162,26 +164,33 @@ CcPage {
   // Apple's display driver can hide the notch rows (appledrm show_notch).
   property string notch: ""          // running now: "hidden" | "shown" | "" (not a notched Mac)
   property string notchConfigured: "" // what the next boot will use
-  property bool notchBusy: false
   readonly property bool notchPending: notch !== "" && notchConfigured !== "" && notchConfigured !== notch
 
   // The option is read at boot from the boot image (kms + modconf hooks), so it
   // is written to /etc/modprobe.d and the image rebuilt, after a snapshot that
-  // keeps the previous image bootable from the boot menu. One password.
+  // keeps the previous image bootable from the boot menu. tools/notch.sh does
+  // this in a terminal, as the user: nothing of the plugin runs as root, only
+  // the system's own commands through sudo, in view. The request is noted so
+  // the display's saved scale follows once the new setting is in place.
   function setNotch(show) {
-    notchBusy = true
-    // tools/notch.sh: snapshot + boot-menu entry first, then the setting and
-    // the boot image Limine actually boots (limine-mkinitcpio).
+    notchRequestFile.setText(show ? "1\n" : "0\n")
     var script = Qt.resolvedUrl("../tools/notch.sh").toString().replace(/^file:\/\//, "").replace(/\?.*$/, "")
-    cc.runner.run(["pkexec", "/bin/bash", script, show ? "1" : "0"], function(code) {
-        page.notchBusy = false
-        if (code === 0) {
-          page.notchConfigured = show ? "shown" : "hidden"
-          page.saveForNotch(show)
-        }
-        else page.cc.toast(code === 126 || code === 127 ? "Cancelled" : "Could not change the notch setting")
-        page.readNotch()
-      })
+    cc.launchTerminal("bash '" + decodeURIComponent(script).replace(/'/g, "'\\''") + "' " + (show ? "1" : "0"))
+  }
+  FileView {
+    id: notchRequestFile
+    path: Quickshell.env("HOME") + "/.local/state/omarchy/control-center/notch-request"
+    printErrors: false
+    blockLoading: true
+  }
+  // Once the boot configuration shows the requested setting, save the
+  // display's scale for it (once) and forget the request.
+  function finishNotchRequest() {
+    var want = String(notchRequestFile.text() || "").trim()
+    if ((want !== "0" && want !== "1") || notchConfigured === "" || monitors.length === 0) return
+    if ((want === "1" ? "shown" : "hidden") !== notchConfigured) return
+    notchRequestFile.setText("")
+    saveForNotch(want === "1")
   }
   function currentCfg(m) {
     if (m.disabled) return { disabled: true }
@@ -510,17 +519,16 @@ CcPage {
       CcChoiceRow {
         visible: mon.internal && page.notch !== ""
         title: "Notch area"
-        subtitle: page.notchBusy ? "Taking a snapshot, then preparing the boot image (a minute or two)…"
-          : page.notchPending ? "Restart to " + (page.notchConfigured === "shown" ? "use the full height, with the bar beside the notch. Full height allows only 100% or 200% scale." : "move the picture below the notch")
+        subtitle: page.notchPending ? "Restart to " + (page.notchConfigured === "shown" ? "use the full height, with the bar beside the notch. Full height allows only 100% or 200% scale." : "move the picture below the notch")
           : page.notch === "hidden" ? "Below the notch: the picture starts under it. Full height adds the notch strip but allows only 100% or 200% scale."
           : "Full height: the bar sits in the notch strip, its centre items beside the notch"
-        tip: "Changing this asks for your password and rebuilds the boot image; it takes effect after a restart"
+        tip: "Changing this opens a terminal that asks for your password, takes a snapshot and rebuilds the boot image; it takes effect after a restart"
         options: [{ value: "hidden", label: "Below notch" }, { value: "shown", label: "Full height" }]
         value: page.notchConfigured || page.notch
-        onPicked: function(v) { if (!page.notchBusy && v !== (page.notchConfigured || page.notch)) page.setNotch(v === "shown") }
+        onPicked: function(v) { if (v !== (page.notchConfigured || page.notch)) page.setNotch(v === "shown") }
       }
       CcRow {
-        visible: mon.internal && page.notchPending && !page.notchBusy
+        visible: mon.internal && page.notchPending
         title: "Restart needed for the notch change"
         CcButton { text: "Restart now"; onClicked: page.cc.launch(["omarchy-system", "reboot"], 0) }
       }
