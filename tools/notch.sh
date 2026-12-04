@@ -94,22 +94,46 @@ cleanup() {
   set_status "$outcome"
 }
 trap cleanup EXIT
-trap 'exit 130' HUP INT TERM
 set_status running
+
+# Messages that matter after the terminal may be gone (an interrupted run's
+# rollback) also go to a log next to the status: notch.log.
+log=""
+[[ -n $status_dir ]] && { log=$status_dir/notch.log; : > "$log"; }
+say() {
+  printf '%s\n' "$*" >&2 2>/dev/null
+  [[ -n $log ]] && printf '%s %s\n' "$(date +%T)" "$*" >> "$log"
+  return 0
+}
+
+# Ctrl+C or a closed terminal: if this run had already published its config,
+# undo it the same way a failed rebuild is undone (put the file back, rebuild,
+# verify), with further interrupts ignored (and so ignored by the rollback's
+# own rebuild too), then report failed.
+on_interrupt() {
+  trap '' HUP INT TERM
+  say "Interrupted."
+  if [[ -n $work && -f $work/new ]] && ! cmp -s -- "$work/old" "$work/new" && cmp -s -- "$work/new" "$conf"; then
+    say "The new setting had already been written; undoing it so the setting and the boot image agree…"
+    undo_change
+  fi
+  exit 130
+}
+trap on_interrupt HUP INT TERM
 
 # ------------------------------------------------------------ boot image tool
 esp=""
 if command -v limine-mkinitcpio >/dev/null; then
   rebuild=(limine-mkinitcpio)
   esp=$(. /etc/default/limine 2>/dev/null; printf '%s' "${ESP_PATH:-}")
-  [[ $esp == /* && -d $esp ]] || { echo "Limine's ESP_PATH (/etc/default/limine) isn't set; can't verify the boot image" >&2; exit 3; }
+  [[ $esp == /* && -d $esp ]] || { say "Limine's ESP_PATH (/etc/default/limine) isn't set; can't verify the boot image"; exit 3; }
 elif command -v mkinitcpio >/dev/null; then
   rebuild=(mkinitcpio -P)
 else
-  echo "No supported boot image tool (limine-mkinitcpio or mkinitcpio)" >&2; exit 3
+  say "No supported boot image tool (limine-mkinitcpio or mkinitcpio)"; exit 3
 fi
 for t in lsinitcpio objcopy; do
-  command -v "$t" >/dev/null || { echo "$t is needed to verify the boot image" >&2; exit 3; }
+  command -v "$t" >/dev/null || { say "$t is needed to verify the boot image"; exit 3; }
 done
 
 echo "Notch area: $([[ $value == 1 ]] && echo "full height" || echo "below the notch") (after a restart)"
@@ -121,7 +145,7 @@ sudo -v || exit 1
 # created (so no first-run race), and every administrator's run of this action
 # takes the same lock. Quick Settings checks the same lock.
 if ! exec 9< "$lock" || ! flock -n 9; then
-  echo "Another notch change is already running on this machine; finish that one first." >&2
+  say "Another notch change is already running on this machine; finish that one first."
   exit 7
 fi
 
@@ -132,8 +156,8 @@ others=$(grep -lsE '^[[:space:]]*options[[:space:]]+appledrm([[:space:]].*)?[[:s
   /etc/modprobe.d/*.conf /run/modprobe.d/*.conf /usr/lib/modprobe.d/*.conf |
   grep -vE "/$(basename -- "$conf")\$" || true)
 if [[ -n $others ]]; then
-  echo "show_notch is also set in: $others" >&2
-  echo "Remove it there first, so only $conf decides." >&2
+  say "show_notch is also set in: $others"
+  say "Remove it there first, so only $conf decides."
   exit 5
 fi
 
@@ -149,7 +173,7 @@ work=$(mktemp -d) || exit 1
 had_old=0
 if [[ -e $conf ]]; then
   had_old=1
-  cp -- "$conf" "$work/old" || { echo "Could not read $conf" >&2; exit 1; }
+  cp -- "$conf" "$work/old" || { say "Could not read $conf"; exit 1; }
 else
   : > "$work/old"
 fi
@@ -172,7 +196,7 @@ put() {
 # Undo this script's change, and only that.
 restore() {
   if ! cmp -s -- "$work/new" "$conf"; then
-    echo "$conf was changed by someone else after this script wrote it; it was left as it is." >&2
+    say "$conf was changed by someone else after this script wrote it; it was left as it is."
     return 2
   fi
   if (( had_old )); then
@@ -195,7 +219,7 @@ restore() {
 rebuild_verified() {
   : > "$work/stamp"; sleep 1
   echo "Rebuilding the boot image…"
-  sudo "${rebuild[@]}" || echo "The rebuild reported an error; checking the images anyway…" >&2
+  sudo "${rebuild[@]}" || say "The rebuild reported an error; checking the images anyway…"
   echo "Checking every boot image…"
   local images=() fresh=() img got
   if [[ -n $esp ]]; then
@@ -206,27 +230,27 @@ rebuild_verified() {
     mapfile -t fresh < <(sudo find /boot -maxdepth 1 -type f -name 'initramfs-*.img' -newer "$work/stamp" 2>/dev/null)
   fi
   if (( ${#images[@]} == 0 )); then
-    echo "No boot image was found." >&2
+    say "No boot image was found."
     return 1
   fi
   if (( ${#fresh[@]} == 0 )); then
-    echo "The rebuild wrote no boot image." >&2
+    say "The rebuild wrote no boot image."
     return 1
   fi
   for img in "${images[@]}"; do
     rm -rf -- "$work/img"; mkdir -p -- "$work/img/x"
-    sudo cat -- "$img" > "$work/img/image" || { echo "Could not read $img" >&2; return 1; }
+    sudo cat -- "$img" > "$work/img/image" || { say "Could not read $img"; return 1; }
     if [[ $img == *.efi ]]; then
-      objcopy -O binary --only-section=.initrd -- "$work/img/image" "$work/img/initrd" || { echo "Could not read $img" >&2; return 1; }
+      objcopy -O binary --only-section=.initrd -- "$work/img/image" "$work/img/initrd" || { say "Could not read $img"; return 1; }
     else
       mv -- "$work/img/image" "$work/img/initrd"
     fi
-    (cd "$work/img/x" && lsinitcpio -x ../initrd >/dev/null 2>&1) || { echo "Could not unpack $img" >&2; return 1; }
+    (cd "$work/img/x" && lsinitcpio -x ../initrd >/dev/null 2>&1) || { say "Could not unpack $img"; return 1; }
     got="$work/img/x${conf}"
     if [[ -e $conf ]]; then
-      cmp -s -- "$got" "$conf" || { echo "$img does not contain the current $conf" >&2; return 1; }
+      cmp -s -- "$got" "$conf" || { say "$img does not contain the current $conf"; return 1; }
     else
-      [[ ! -e $got ]] || { echo "$img still contains a $conf" >&2; return 1; }
+      [[ ! -e $got ]] || { say "$img still contains a $conf"; return 1; }
     fi
     echo "  $img: ok"
   done
@@ -238,46 +262,53 @@ if cmp -s -- "$work/old" "$work/new"; then
   echo "$conf already has show_notch=$value."
 else
   if ! unchanged_since_read; then
-    echo "$conf changed while this script was starting; nothing was written. Run it again." >&2
+    say "$conf changed while this script was starting; nothing was written. Run it again."
     exit 6
   fi
   if ! stage "$work/new"; then
-    echo "Could not write $conf; nothing was changed." >&2
+    say "Could not write $conf; nothing was changed."
     exit 1
   fi
   if ! unchanged_since_read; then
-    echo "$conf changed while this script was writing; nothing was changed. Run it again." >&2
+    say "$conf changed while this script was writing; nothing was changed. Run it again."
     exit 6
   fi
   if ! sudo mv -f -- "$tmp" "$conf" || ! cmp -s -- "$work/new" "$conf"; then
-    if unchanged_since_read; then echo "Could not write $conf; nothing was changed." >&2; exit 1; fi
-    echo "Could not write $conf." >&2
+    if unchanged_since_read; then say "Could not write $conf; nothing was changed."; exit 1; fi
+    say "Could not write $conf."
     restore || true
     exit 1
   fi
   wrote=1
 fi
 
-if ! rebuild_verified; then
-  echo "The boot image could not be verified." >&2
-  if (( ! wrote )); then exit 4; fi
+# Undo this run's change after a failed rebuild or an interruption: put the
+# file back (only if it still holds exactly what this run wrote), then rebuild
+# and verify, so the setting and the boot image agree again.
+undo_change() {
   if restore; then
-    echo "$conf was put back as it was; rebuilding the boot image with it…" >&2
+    say "$conf was put back as it was; rebuilding the boot image with it…"
     if rebuild_verified; then
-      echo "The boot image matches the previous setting again; nothing changed." >&2
+      say "The boot image matches the previous setting again; nothing changed."
     else
-      echo "The boot image could NOT be verified after putting the setting back." >&2
-      echo "Rebuild it by hand before restarting:  sudo ${rebuild[*]}" >&2
+      say "The boot image could NOT be verified after putting the setting back."
+      say "Rebuild it by hand before restarting:  sudo ${rebuild[*]}"
     fi
   else
     if (( had_old )); then
-      echo "Before this script changed $conf, it read:" >&2
-      sed 's/^/    /' "$work/old" >&2
+      say "Before this script changed $conf, it read:"
+      while IFS= read -r line || [[ -n $line ]]; do say "    $line"; done < "$work/old"
     else
-      echo "$conf did not exist before this script created it." >&2
+      say "$conf did not exist before this script created it."
     fi
-    echo "Fix it, then rebuild the boot image before restarting:  sudo ${rebuild[*]}" >&2
+    say "Fix it, then rebuild the boot image before restarting:  sudo ${rebuild[*]}"
   fi
+}
+
+if ! rebuild_verified; then
+  say "The boot image could not be verified."
+  if (( ! wrote )); then exit 4; fi
+  undo_change
   exit 4
 fi
 
