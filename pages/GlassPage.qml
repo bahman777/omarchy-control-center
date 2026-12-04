@@ -232,14 +232,14 @@ CcPage {
         anchors.verticalCenter: parent ? parent.verticalCenter : undefined
         width: cmpText.implicitWidth + Style.space(28); height: Style.space(32)
         radius: height / 2
-        color: page.comparing ? Color.accent : Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, cmpMouse.containsMouse ? 0.16 : 0.08)
+        color: page.comparing ? page.cc.accent : Qt.rgba(page.cc.fg.r, page.cc.fg.g, page.cc.fg.b, cmpMouse.containsMouse ? 0.16 : 0.08)
         border.width: 1
-        border.color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.3)
+        border.color: Qt.rgba(page.cc.fg.r, page.cc.fg.g, page.cc.fg.b, 0.3)
         Text {
           id: cmpText
           anchors.centerIn: parent
           text: page.comparing ? "Before" : "Hold"
-          color: page.comparing ? Qt.rgba(Color.menu.background.r, Color.menu.background.g, Color.menu.background.b, 1) : Color.menu.text
+          color: page.comparing ? Qt.rgba(page.cc.bg.r, page.cc.bg.g, page.cc.bg.b, 1) : page.cc.fg
           font.family: Style.font.menuFamily
           font.pixelSize: Style.font.bodySmall
         }
@@ -539,7 +539,7 @@ CcPage {
         width: Style.space(26); height: width; radius: Style.space(6)
         color: "#" + cr.hexValue.slice(6, 8) + cr.hexValue.slice(0, 6)
         border.width: 1
-        border.color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.3)
+        border.color: Qt.rgba(page.cc.fg.r, page.cc.fg.g, page.cc.fg.b, 0.3)
       }
       TextField {
         width: Style.space(120)

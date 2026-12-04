@@ -367,6 +367,7 @@ Panel {
   readonly property color fg: Color.menu.text
   readonly property color accent: Color.accent
   readonly property color urgent: Color.urgent
+  readonly property color bg: Color.menu.background
 
   // ---- Identify displays: a big number and name on every screen for 4 s.
   // Numbers follow the arrangement left to right, then top to bottom, the
