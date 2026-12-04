@@ -210,8 +210,9 @@ CcPage {
   // holds the lock: treat its request as failed instead of waiting forever.
   Timer {
     interval: 3000; repeat: true
-    running: page.notchBusy && !!Quickshell.env("XDG_RUNTIME_DIR")
-    onTriggered: page.cc.runner.run(["flock", "-n", Quickshell.env("XDG_RUNTIME_DIR") + "/control-center/notch.lock", "true"], function(code) {
+    // The script's machine-wide lock: /etc/modprobe.d itself (see tools/notch.sh).
+    running: page.notchBusy
+    onTriggered: page.cc.runner.run(["flock", "-n", "/etc/modprobe.d", "true"], function(code) {
       if (code !== 0 || !page.notchBusy) return       // the script holds the lock: still running
       var st = String(notchStatusFile.text() || "").trim().split(/\s+/)
       var started = st.length === 3 && st[0] === page.notchRequestId()

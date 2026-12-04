@@ -2,10 +2,11 @@
 # Switch Apple's built-in display between "below the notch" (0) and full
 # height (1). Runs as YOU, in a visible terminal: no part of this script runs
 # as root. Only system commands (snapper, limine-snapper-sync, install, mktemp,
-# mv, rm, find, objcopy, cat, limine-mkinitcpio / mkinitcpio) are run with
-# sudo, each visible here as it runs.
+# mv, rm, find, cat, limine-mkinitcpio / mkinitcpio) are run with sudo, each
+# visible here as it runs; root never writes inside a directory you own.
 #
-# One transaction at a time, machine-wide: a root-owned lock in /run/lock.
+# One transaction at a time, machine-wide: a lock on /etc/modprobe.d itself (a
+# root-owned directory that always exists and is never replaced).
 #
 # Only the appledrm `show_notch=` value in /etc/modprobe.d/asahi-notch.conf
 # changes; every other line and option in that file is kept as it is. The file
@@ -34,7 +35,7 @@
 set -uo pipefail
 
 conf=/etc/modprobe.d/asahi-notch.conf
-lock=/run/lock/omarchy-asahi-notch.lock
+lock=/etc/modprobe.d
 
 # Set show_notch on appledrm's options line, keeping everything else:
 # replace an existing value, else add it to the first `options appledrm` line,
@@ -116,11 +117,9 @@ echo
 sudo -v || exit 1
 
 # ------------------------------------------------------------ machine-wide lock
-# A root-owned lock file in /run/lock, held through a read-only descriptor, so
-# every administrator's run of this action waits its turn on the same lock.
-if ! sudo test -f "$lock"; then
-  sudo install -m 644 -o root -g root /dev/null "$lock" 2>/dev/null || true
-fi
+# flock on the /etc/modprobe.d directory, opened read-only: nothing has to be
+# created (so no first-run race), and every administrator's run of this action
+# takes the same lock. Quick Settings checks the same lock.
 if ! exec 9< "$lock" || ! flock -n 9; then
   echo "Another notch change is already running on this machine; finish that one first." >&2
   exit 7
@@ -184,30 +183,43 @@ restore() {
 }
 
 # ------------------------------------------------------------ the boot image
-# Rebuild, then check every image the rebuild produced: each must contain
-# exactly the config now on disk (or none, if there is no config file).
+# Rebuild, then check EVERY boot image the bootloader can start from (each
+# UKI in $ESP/EFI/Linux, fallback included, or each /boot/initramfs-*.img),
+# whichever the default entry is: each must contain exactly the config now on
+# disk (or none, if there is no config file), and at least one must have been
+# written by this rebuild. Snapshot entries keep their own copies elsewhere.
+#
+# Root only reads the images (sudo cat); the copies are written by this shell
+# as you, and objcopy / lsinitcpio run as you, so root never writes inside
+# your temporary directory.
 rebuild_verified() {
   : > "$work/stamp"; sleep 1
   echo "Rebuilding the boot image…"
   sudo "${rebuild[@]}" || echo "The rebuild reported an error; checking the images anyway…" >&2
-  echo "Checking the new boot image…"
-  local images=() img got
+  echo "Checking every boot image…"
+  local images=() fresh=() img got
   if [[ -n $esp ]]; then
-    mapfile -t images < <(sudo find "$esp/EFI/Linux" -maxdepth 1 -type f -name '*.efi' -newer "$work/stamp" 2>/dev/null)
+    mapfile -t images < <(sudo find "$esp/EFI/Linux" -maxdepth 1 -type f -name '*.efi' 2>/dev/null | sort)
+    mapfile -t fresh < <(sudo find "$esp/EFI/Linux" -maxdepth 1 -type f -name '*.efi' -newer "$work/stamp" 2>/dev/null)
   else
-    mapfile -t images < <(sudo find /boot -maxdepth 1 -type f -name 'initramfs-*.img' -newer "$work/stamp" 2>/dev/null)
+    mapfile -t images < <(sudo find /boot -maxdepth 1 -type f -name 'initramfs-*.img' 2>/dev/null | sort)
+    mapfile -t fresh < <(sudo find /boot -maxdepth 1 -type f -name 'initramfs-*.img' -newer "$work/stamp" 2>/dev/null)
   fi
   if (( ${#images[@]} == 0 )); then
-    echo "No new boot image was produced." >&2
+    echo "No boot image was found." >&2
+    return 1
+  fi
+  if (( ${#fresh[@]} == 0 )); then
+    echo "The rebuild wrote no boot image." >&2
     return 1
   fi
   for img in "${images[@]}"; do
     rm -rf -- "$work/img"; mkdir -p -- "$work/img/x"
+    sudo cat -- "$img" > "$work/img/image" || { echo "Could not read $img" >&2; return 1; }
     if [[ $img == *.efi ]]; then
-      sudo objcopy -O binary --only-section=.initrd -- "$img" "$work/img/initrd" &&
-        sudo chown "$(id -u):$(id -g)" -- "$work/img/initrd" || { echo "Could not read $img" >&2; return 1; }
+      objcopy -O binary --only-section=.initrd -- "$work/img/image" "$work/img/initrd" || { echo "Could not read $img" >&2; return 1; }
     else
-      sudo cat -- "$img" > "$work/img/initrd" || { echo "Could not read $img" >&2; return 1; }
+      mv -- "$work/img/image" "$work/img/initrd"
     fi
     (cd "$work/img/x" && lsinitcpio -x ../initrd >/dev/null 2>&1) || { echo "Could not unpack $img" >&2; return 1; }
     got="$work/img/x${conf}"
