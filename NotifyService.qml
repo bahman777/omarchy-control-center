@@ -431,6 +431,45 @@ Scope {
       Quickshell.execDetached(["canberra-gtk-play", "-i", name, "-d", "Notification"])
   }
 
+  // Omarchy 4.6's own notifications (omarchy-notification-send) carry their
+  // buttons and click as command lists in hints, not as D-Bus actions:
+  // omarchy-actions = [{label, argv}] (up to 3), omarchy-exec-argv = argv for
+  // a click, omarchy-sticky = stay until answered. Same rules as Omarchy's
+  // shell (notifications/Security.js): JSON arrays of plain strings, run as an
+  // argv and never through a shell, no NUL, no leading-dash program.
+  function execArgv(value) {
+    var parsed = value
+    if (!Array.isArray(parsed)) {
+      var text = String(value || "")
+      if (!text || text.length > 32768) return null
+      try { parsed = JSON.parse(text) } catch (e) { return null }
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 32) return null
+    for (var i = 0; i < parsed.length; i++)
+      if (typeof parsed[i] !== "string" || parsed[i].length > 4096 || parsed[i].indexOf("\u0000") >= 0) return null
+    if (!parsed[0] || parsed[0].charAt(0) === "-") return null
+    return parsed.slice()
+  }
+  function execActions(value) {
+    var parsed = value
+    if (!Array.isArray(parsed)) {
+      var text = String(value || "")
+      if (!text || text.length > 32768) return []
+      try { parsed = JSON.parse(text) } catch (e) { return [] }
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 3) return []
+    var out = []
+    for (var i = 0; i < parsed.length; i++) {
+      var e = parsed[i]
+      if (!e || typeof e !== "object" || typeof e.label !== "string" || !e.label.trim()) return []
+      var argv = execArgv(e.argv)
+      if (!argv) return []
+      out.push({ label: e.label.slice(0, 40), argv: argv })
+    }
+    return out
+  }
+  function isSticky(n) { var h = n.hints || {}; return h["omarchy-sticky"] === true || h["omarchy-sticky"] === 1 }
+
   function receive(n) {
     // Our battery alerts cover Omarchy's single 10% warning; don't show both.
     if (String(n.summary || "") === omarchyLowTitle) { n.dismiss(); return }
@@ -445,7 +484,8 @@ Scope {
     if (t > 300) t = t / 1000
     var secs = n.urgency === NotificationUrgency.Critical ? 20 : t > 0 ? Math.min(10, Math.max(3, t)) : 6
     var u = {}; for (var j in popupUntil) u[j] = popupUntil[j]
-    u[n.id] = Date.now() + secs * 1000
+    // omarchy-sticky (e.g. "Switch to Google Chrome?") waits for an answer.
+    u[n.id] = isSticky(n) ? Infinity : Date.now() + secs * 1000
     popupUntil = u
     popupIds = [n.id].concat(popupIds.filter(function(x) { return x !== n.id })).slice(0, 4)
   }
@@ -477,10 +517,14 @@ Scope {
       var list = []
       try { list = JSON.parse(text()) || [] } catch (e) { list = [] }
       svc.archived = list.slice(0, 50).map(function(r, i) {
+        // Omarchy's buttons come back too, checked again as on arrival.
+        var oActs = r.omarchyActions ? svc.execActions(r.omarchyActions) : [], oExec = r.omarchyExec ? svc.execArgv(r.omarchyExec) : null
         return { id: "a" + i + "-" + (r.time || 0), appName: String(r.appName || ""), appIcon: String(r.appIcon || ""),
                  image: String(r.image || ""), summary: NotifText.plain(r.summary || ""), body: NotifText.plain(r.body || ""),
                  bodyRich: NotifText.rich(String(r.bodyRich || r.body || "").slice(0, 4000)),
-                 urgency: Number(r.urgency) || 1, actions: [], hasDefault: false, hasReply: false,
+                 urgency: Number(r.urgency) || 1,
+                 actions: oActs.map(function(a, k) { return { id: "omarchy:" + k, text: a.label } }),
+                 hasDefault: !!oExec, hasReply: false, omarchyActions: oActs, omarchyExec: oExec || [],
                  replyPlaceholder: "", time: Number(r.time) || 0, archived: true }
       })
       svc.historyLoaded = true
@@ -492,7 +536,9 @@ Scope {
     var out = rows.slice(0, 50).map(function(r) {
       var img = String(r.image || "")
       return { appName: r.appName, appIcon: r.appIcon, image: img.indexOf("/") === 0 || img.indexOf("file:") === 0 ? img : "",
-               summary: r.summary, body: r.body, bodyRich: r.bodyRich, urgency: r.urgency, time: r.time }
+               summary: r.summary, body: r.body, bodyRich: r.bodyRich, urgency: r.urgency, time: r.time,
+               omarchyActions: r.omarchyActions && r.omarchyActions.length ? r.omarchyActions : undefined,
+               omarchyExec: r.omarchyExec && r.omarchyExec.length ? r.omarchyExec : undefined }
     })
     historyFile.setText(JSON.stringify(out) + "\n")
   }
@@ -510,12 +556,19 @@ Scope {
         if (id === "default") { hasDefault = true; continue }
         acts.push({ id: id, text: String(al[j].text || id).slice(0, 40) })
       }
+      var h = n.hints || {}
+      var oActs = execActions(h["omarchy-actions"]), oExec = execArgv(h["omarchy-exec-argv"])
+      if (acts.length === 0)
+        for (var m = 0; m < oActs.length; m++) acts.push({ id: "omarchy:" + m, text: oActs[m].label })
+      if (oExec) hasDefault = true
       list.push({
         id: n.id, appName: String(n.appName || "").slice(0, 60), appIcon: String(n.appIcon || ""),
         image: String(n.image || ""), summary: NotifText.plain(n.summary || "").slice(0, 300),
         body: NotifText.plain(n.body || "").slice(0, 2000), bodyRich: NotifText.rich(String(n.body || "").slice(0, 4000)), urgency: n.urgency === NotificationUrgency.Critical ? 2 : n.urgency === NotificationUrgency.Low ? 0 : 1,
         actions: acts.slice(0, 4), hasDefault: hasDefault, hasReply: !!n.hasInlineReply,
-        replyPlaceholder: String(n.inlineReplyPlaceholder || ""), time: arrival[n.id] || Date.now()
+        replyPlaceholder: String(n.inlineReplyPlaceholder || ""), time: arrival[n.id] || Date.now(),
+        omarchyActions: acts.length && oActs.length && acts[0].id === "omarchy:0" ? oActs : [], omarchyExec: oExec || [],
+        sticky: isSticky(n)
       })
     }
     list.sort(function(a, b) { return b.time - a.time })
@@ -549,7 +602,7 @@ Scope {
         if (!n) continue
         var until = svc.popupUntil[id] || 0
         var born = svc.arrival[id] || now
-        var paused = svc.hoverId === id && now - born < svc.maxLifeMs
+        var paused = (svc.hoverId === id && now - born < svc.maxLifeMs) || until === Infinity
         if (now > until && !paused) {
           if (n.transient) n.expire()
           continue
@@ -574,7 +627,24 @@ Scope {
     popupIds = []
     for (var i = 0; i < all.length; i++) if (all[i]) all[i].dismiss()
   }
+  function rowById(id) {
+    for (var i = 0; i < rows.length; i++) if (rows[i].id === id) return rows[i]
+    return null
+  }
+  // Runs an Omarchy button or click (argv, no shell), then the card goes.
+  function runOmarchy(id, argv) {
+    argv = execArgv(argv)
+    if (!argv) return false
+    Quickshell.execDetached(argv)
+    dismiss(id)
+    return true
+  }
   function invoke(id, actionId) {
+    if (String(actionId).indexOf("omarchy:") === 0) {
+      var r = rowById(id), k = Number(String(actionId).slice(8))
+      if (r && r.omarchyActions && r.omarchyActions[k]) runOmarchy(id, r.omarchyActions[k].argv)
+      return
+    }
     var n = byId(id)
     if (!n) return
     var al = n.actions || []
@@ -584,6 +654,11 @@ Scope {
   }
   // A click: the sender's default action if it has one, then the card goes.
   function activate(id) {
+    var r = rowById(id)
+    if (r && r.omarchyExec && r.omarchyExec.length && !(r.actions.length && r.actions[0].id.indexOf("omarchy:") < 0)) {
+      runOmarchy(id, r.omarchyExec)
+      return
+    }
     var n = byId(id)
     if (!n) return
     var al = n.actions || []
