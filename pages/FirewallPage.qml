@@ -110,36 +110,67 @@ spec() { # sets act proto port from, or fails
   [ "${w[i]:-}" = from ] && [ "${w[i+2]:-}" = to ] && [ "${w[i+3]:-}" = any ] && [ "${w[i+4]:-}" = port ] && [ ${#w[@]} -eq $((i+6)) ] || return 1
   from=${w[i+1]}; port=${w[i+5]}
 }
-awkprog=$(cat <<"AWK"
-function anyaddr(a) { return a == "0.0.0.0/0" || a == "::/0" || a == "any" }
-/^### tuple ### / {
-  dir = ""; for (j = 10; j <= NF; j++) if ($j ~ /^(in|out)(_|$)/) { dir = $j; break }
-  src_ok = (from == "any") ? anyaddr($9) : ($9 == from)
-  if ($5 == p && $6 == port && anyaddr($7) && $8 == "any" && src_ok && dir == "in") found = 1
-}
-END { exit !found }
-AWK
+# Whether a rule ufw would treat as the same one (any action) is saved,
+# decided by ufw itself: its own parser builds the rule (and its IPv6 twin
+# for "from any"), its backend loads user.rules/user6.rules, and its own
+# UFWRule.match compares them, so addresses are normalised exactly as ufw
+# does. Exit 8 = exists, 0 = not saved; anything else (an error) refuses.
+pycheck=$(cat <<"PY"
+import sys, gettext
+gettext.install("ufw")
+try:
+    import ufw.frontend, ufw.common
+    args = sys.argv[1:]
+    # ufw checks the permissions of the program running it (argv[0]); that
+    # is ufw itself here, as when the ufw command runs.
+    sys.argv[0] = "/usr/bin/ufw"
+    pr = ufw.frontend.parse_command(["ufw"] + args)
+    rule, iptype = pr.data["rule"], pr.data["iptype"]
+    saved = ufw.frontend.UFWFrontend(True).backend.get_rules()
+    for v6 in {"v4": [False], "v6": [True], "both": [False, True]}[iptype]:
+        c = rule.dup_rule(); c.set_v6(v6); c.normalize()
+        if any(ufw.common.UFWRule.match(e, c) in (0, -1, -2) for e in saved):
+            sys.exit(8)
+except SystemExit:
+    raise
+except BaseException as e:
+    print("check failed: %s" % e, file=sys.stderr)
+    sys.exit(2)
+sys.exit(0)
+PY
 )
-exists() { awk -v p="$proto" -v port="$port" -v from="$from" "$awkprog" /etc/ufw/user.rules /etc/ufw/user6.rules; }
+exists() { python3 -I -c "$pycheck" "$@" >/dev/null; }
 for g in "$@"; do
   read -ra a <<< "$g"
   case "${a[0]}" in
-    allow|deny|reject|limit) spec "$g" || exit 2; if exists; then echo "exists: $g" >&2; exit 8; fi ;;
+    allow|deny|reject|limit)
+      spec "$g" || exit 2
+      exists "${a[@]}"; rc=$?
+      [ $rc = 8 ] && { echo "exists: $g" >&2; exit 8; }
+      [ $rc = 0 ] || exit 2 ;;
     delete|default|disable|--force) ;;
     *) exit 2 ;;
   esac
 done
-# Only what ufw itself reports as "Rule added" belongs to this batch and is
-# undone if a later command fails. A "Skipping" or "Rule updated" (a rule that
-# appeared after the check) is never touched, and is reported (exit 5).
+# Only what ufw itself reports as new belongs to this batch and is undone if
+# a later command fails. A rule that appeared after the check is never
+# touched, and is reported (exit 5).
 added=(); foreign=0
 for g in "$@"; do
   read -ra a <<< "$g"
-  out=$(ufw "${a[@]}" 2>&1); rc=$?
   ours=0
   case "${a[0]}" in allow|deny|reject|limit)
-    printf "%s\\n" "$out" | grep -q "^Rule added" && ours=1
-    printf "%s\\n" "$out" | grep -qE "^Skipping|^Rule updated" && { foreign=1; ours=0; } ;;
+    # Checked again right before it runs: a rule saved meanwhile is left
+    # alone and reported, never added over.
+    exists "${a[@]}"; rc=$?
+    if [ $rc != 0 ]; then foreign=1; out=""; rc=$(( rc == 8 ? 0 : 1 )); else
+      out=$(ufw "${a[@]}" 2>&1); rc=$?
+      # Ours: "Rule added", or "Rules updated" (what ufw says for any change
+      # while the firewall is off), and never "Skipping"/"Rule updated".
+      printf "%s\\n" "$out" | grep -qE "^Rule added|^Rules updated" && ours=1
+      printf "%s\\n" "$out" | grep -qE "^Skipping|^Rule updated" && { foreign=1; ours=0; }
+    fi ;;
+  *) out=$(ufw "${a[@]}" 2>&1); rc=$? ;;
   esac
   [ $ours = 1 ] && added+=("$g")
   if [ $rc -ne 0 ]; then
