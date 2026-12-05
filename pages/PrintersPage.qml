@@ -139,16 +139,26 @@ f=/etc/sane.d/airscan.conf; d=/etc/sane.d
 case "$1" in *[!0-9a-f]*|"") exit 2;; esac
 [ ${#1} -eq 64 ] || exit 2
 exec 9< "$d" && flock -n 9 || { echo "another change is in progress" >&2; exit 7; }
-cur() { if [ -e "$f" ]; then sha256sum < "$f"; else printf "" | sha256sum; fi | cut -c1-64; }
-[ "$(cur)" = "$1" ] || { echo "the file changed meanwhile" >&2; exit 6; }
+# A symlinked or hard-linked config is managed elsewhere: never replaced.
+if [ -L "$f" ] || { [ -e "$f" ] && [ "$(stat -c %h -- "$f")" -gt 1 ]; }; then echo "managed elsewhere" >&2; exit 5; fi
+hash() { if [ -e "$1" ]; then sha256sum < "$1"; else printf "" | sha256sum; fi | cut -c1-64; }
+[ "$(hash "$f")" = "$1" ] || { echo "the file changed meanwhile" >&2; exit 6; }
 t=$(mktemp "$d/.airscan.conf.XXXXXX") || exit 1
 trap \'rm -f -- "$t"\' EXIT
-trap \'exit 130\' HUP INT TERM
+trap "" HUP INT TERM
+# The new file is a copy of the old one (owner, mode, ACLs, xattrs) with
+# only its contents replaced.
+if [ -e "$f" ]; then cp -a --preserve=all -- "$f" "$t" || exit 1; else chmod 644 -- "$t"; fi
 head -c 1048577 > "$t" || exit 1
 [ "$(wc -c < "$t")" -le 1048576 ] || exit 2
-if [ -e "$f" ]; then chmod --reference="$f" -- "$t" && chown --reference="$f" -- "$t" || exit 1; else chmod 644 -- "$t"; fi
-[ "$(cur)" = "$1" ] || { echo "the file changed meanwhile" >&2; exit 6; }
-mv -f -- "$t" "$f"'
+if [ -e "$f" ]; then
+  # Atomic swap: what it displaces must be exactly what was read, else it is
+  # swapped straight back and nothing is lost.
+  exch -- "$t" "$f" || exit 1
+  if [ "$(hash "$t")" != "$1" ]; then exch -- "$t" "$f"; echo "the file changed meanwhile" >&2; exit 6; fi
+else
+  ln -- "$t" "$f" || { echo "the file changed meanwhile" >&2; exit 6; }
+fi'
   function editAirscan(args, n, okText, failText) {
     busy = n
     cc.runner.run(["python3", "-I", airscanTool].concat(args), function(code, out) {
@@ -162,7 +172,8 @@ mv -f -- "$t" "$f"'
           page.busy = ""
           var ok = c2 === 0 && (args[0] === "add" ? c3 === 0 : c3 === 1)
           page.cc.toast(ok ? okText : c2 === 126 || c2 === 127 ? "Cancelled"
-                      : c2 === 6 ? "The scanner list changed meanwhile; try again" : failText)
+                      : c2 === 6 ? "The scanner list changed meanwhile; try again"
+                      : c2 === 5 ? "The scanner list is a link managed elsewhere; edit it by hand" : failText)
           page.readAirscanConf(); page.scanSane()
         })
       })
@@ -215,20 +226,34 @@ mv -f -- "$t" "$f"'
   })
 
   function queueName(s) {
-    var n = String(s).replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60)
+    var n = String(s).replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^[_-]+|[_-]+$/g, "").slice(0, 60)
     return n || "Printer"
+  }
+  // A new queue never takes over an existing one: the page picks a name no
+  // queue has (Name, Name_2, ...), and the root step refuses if a queue by
+  // that name appeared meanwhile, instead of letting lpadmin -p repoint it.
+  readonly property string addQueueScript: 'lpstat -v "$1" >/dev/null 2>&1 && { echo "a printer with that name exists" >&2; exit 6; }
+exec lpadmin -p "$1" -E -v "$2" -m everywhere'
+  function freeQueueName(base) {
+    var taken = {}
+    printers.forEach(function(p) { taken[String(p.name).toLowerCase()] = true })
+    var n = base, i = 2
+    while (taken[n.toLowerCase()]) n = base.slice(0, 56) + "_" + i++
+    return n
   }
   function addPrinter(name, uri) {
     if (!/^ipps?:\/\/[A-Za-z0-9.:\[\]-]+(:\d+)?\/[A-Za-z0-9_\/.-]*$/.test(uri)) { cc.toast("That address doesn't look like a printer"); return }
-    var q = queueName(name)
+    var q = freeQueueName(queueName(name))
     busy = q
     // Driverless (IPP Everywhere): no vendor driver needed for modern printers.
-    cc.runner.run(["pkexec", "lpadmin", "-p", q, "-E", "-v", uri, "-m", "everywhere"], function(code) {
+    cc.runner.run(["pkexec", "/bin/sh", "-c", addQueueScript, "sh", q, uri], function(code) {
       // Counts as added only if CUPS now lists the queue with that address.
       page.cc.runner.run(["lpstat", "-v", q], function(c2, out) {
         page.busy = ""
         var ok = code === 0 && c2 === 0 && String(out).indexOf(uri) >= 0
-        page.cc.toast(ok ? "Added " + q : code === 126 || code === 127 ? "Cancelled" : "Could not add " + q + " (is it an IPP Everywhere printer?)")
+        page.cc.toast(ok ? "Added " + q : code === 126 || code === 127 ? "Cancelled"
+                    : code === 6 ? "A printer named " + q + " appeared meanwhile; nothing was changed"
+                    : "Could not add " + q + " (is it an IPP Everywhere printer?)")
         page.refreshInstalled()
       })
     })

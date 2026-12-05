@@ -87,25 +87,41 @@ CcPage {
   Component.onCompleted: refresh()
   Timer { interval: 5000; running: true; repeat: true; onTriggered: if (!page.busy) page.refresh() }
 
-  // Runs `pkexec ufw <args>` one after another, then re-reads ufw's saved
-  // state; success is judged by check() on that state, not by exit codes.
-  function ufw(argLists, okText, check) {
+  // One authorization for the whole change: a fixed root script gets each
+  // ufw command as one argument (validated words, no shell parsing of data)
+  // and runs them in order with interrupts held off. If one fails, the rules
+  // this batch already added are deleted again, so a change is all or
+  // nothing; one it couldn't delete is reported and the page says so.
+  // Success is then judged by check() on ufw's saved state, not exit codes.
+  readonly property string ufwBatch: 'set -u
+trap "" HUP INT TERM
+for g in "$@"; do case "$g" in ""|*[!A-Za-z0-9.:/_\ -]*) exit 2;; esac; done
+added=()
+for g in "$@"; do
+  read -ra a <<< "$g"
+  case "${a[0]}" in allow|deny|reject|limit|delete|default|disable|--force) ;; *) exit 2;; esac
+  if ufw "${a[@]}" >/dev/null; then
+    case "${a[0]}" in allow|deny|reject|limit) added+=("$g");; esac
+  else
+    left=0
+    for d in "${added[@]}"; do read -ra r <<< "$d"; ufw delete "${r[@]}" >/dev/null || left=1; done
+    exit $(( left ? 4 : 3 ))
+  fi
+done'
+  function ufw(argLists, okText, check, partial) {
     busy = true
-    var i = 0, cancelled = false
-    function done() {
+    var groups = argLists.map(function(l) { return l.join(" ") })
+    page.cc.runner.run(["pkexec", "/bin/bash", "-c", ufwBatch, "ufw-batch"].concat(groups), function(code) {
       page.refresh(function() {
         page.busy = false
-        page.cc.toast(check() ? okText : cancelled ? "Cancelled" : "The firewall didn't accept that")
+        var msg = check() ? okText
+          : partial && partial() ? "Only part of that change is active; check the rules below"
+          : code === 126 || code === 127 ? "Cancelled"
+          : code === 4 ? "The firewall failed midway and couldn't undo everything; check the rules below"
+          : "The firewall didn't accept that; nothing was changed"
+        page.cc.toast(msg)
       })
-    }
-    function next() {
-      if (i >= argLists.length) { done(); return }
-      page.cc.runner.run(["pkexec", "ufw"].concat(argLists[i++]), function(code) {
-        if (code !== 0) { cancelled = code === 126 || code === 127; done(); return }
-        next()
-      })
-    }
-    next()
+    })
   }
   function hasRule(want) {
     return rules.some(function(r) {
@@ -174,7 +190,8 @@ CcPage {
     })
     var wanted = []
     protos.forEach(function(p) { froms.forEach(function(f) { wanted.push({ action: "allow", proto: p || "any", port: port, from: f }) }) })
-    ufw(lists, "Port " + portText + " is open", function() { return wanted.every(page.hasRule) })
+    ufw(lists, "Port " + portText + " is open", function() { return wanted.every(page.hasRule) },
+        function() { return wanted.some(page.hasRule) })
     portField.text = ""
   }
 

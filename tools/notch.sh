@@ -2,7 +2,7 @@
 # Switch Apple's built-in display between "below the notch" (0) and full
 # height (1). Runs as YOU, in a visible terminal: no part of this script runs
 # as root. Only system commands (snapper, limine-snapper-sync, install, mktemp,
-# mv, rm, find, cat, limine-mkinitcpio / mkinitcpio) are run with sudo, each
+# cp, tee, exch, ln, mv, rm, find, cat, limine-mkinitcpio / mkinitcpio) are run with sudo, each
 # visible here as it runs; root never writes inside a directory you own.
 #
 # One transaction at a time, machine-wide: a lock on /etc/modprobe.d itself (a
@@ -11,8 +11,9 @@
 # Only the appledrm `show_notch=` value in /etc/modprobe.d/asahi-notch.conf
 # changes; every other line and option in that file is kept as it is. The file
 # is read only after the password and the snapshot, checked again just before
-# it is replaced, and replaced atomically (whole old or whole new) through a
-# uniquely named staging file.
+# it is replaced, and replaced by an atomic swap (exch) with a uniquely named
+# staging copy that keeps the file's owner, mode, ACLs and xattrs; whatever
+# the swap displaces is checked and swapped back if it isn't what was read.
 #
 # The option is read at boot from the boot image, so the image is rebuilt, and
 # the rebuild is VERIFIED, not taken from the tool's exit status: every boot
@@ -175,6 +176,12 @@ fi
 # Read the live file only now, after the password, the lock and the snapshot.
 work=$(mktemp -d) || exit 1
 had_old=0
+# A symlinked or hard-linked config is managed elsewhere: replacing the name
+# would detach it from its target, so it is left for you to edit.
+if [[ -L $conf ]] || { [[ -e $conf ]] && (( $(stat -c %h -- "$conf") > 1 )); }; then
+  say "$conf is a link (managed elsewhere); edit it by hand: options appledrm show_notch=$value"
+  exit 5
+fi
 if [[ -e $conf ]]; then
   had_old=1
   cp -- "$conf" "$work/old" || { say "Could not read $conf"; exit 1; }
@@ -186,27 +193,65 @@ rewrite "$value" < "$work/old" > "$work/new" || exit 1
 unchanged_since_read() {
   if (( had_old )); then cmp -s -- "$work/old" "$conf"; else [[ ! -e $conf ]]; fi
 }
-# Copy $1 to a new, uniquely named staging file next to the config
-# (".asahi-notch.conf.XXXXXX": hidden and not *.conf, so modprobe never reads
-# it); its name is left in $tmp.
-stage() {
+# Whether root-readable file $2 holds exactly what file $1 holds.
+same_as() { sudo cat -- "$2" 2>/dev/null | cmp -s -- "$1" -; }
+
+# Publishing and undoing swap names atomically (exch: renameat2
+# RENAME_EXCHANGE), so nothing in place is ever overwritten: a swap hands back
+# exactly what was there at that instant, and if that isn't what this run
+# expected (someone edited it meanwhile), it is swapped straight back.
+#
+# The new file is staged as a copy of the config (cp -a: owner, mode, ACLs,
+# extended attributes) with only its contents replaced, in a uniquely named
+# file next to it (".asahi-notch.conf.XXXXXX": hidden and not *.conf, so
+# modprobe never reads it). After publishing, that staging name holds the
+# original file itself, the same inode with all its metadata, and undoing
+# swaps it back. With no config before, the new file (root, 644) is linked
+# into place (ln fails rather than replace one created meanwhile).
+pub=""
+newstage() {
   tmp=$(sudo mktemp -- "$(dirname -- "$conf")/.$(basename -- "$conf").XXXXXX") || return 1
   staged+=("$tmp")
-  sudo install -m 644 -o root -g root -- "$1" "$tmp"
 }
-put() {
-  stage "$1" && sudo mv -f -- "$tmp" "$conf"
+publish() {
+  newstage || return 1
+  if (( had_old )); then
+    sudo cp -a --preserve=all -- "$conf" "$tmp" &&
+      sudo tee -- "$tmp" < "$work/new" > /dev/null && same_as "$work/new" "$tmp" || return 1
+    pub=$tmp
+    sudo exch -- "$tmp" "$conf" || return 1
+    if ! same_as "$work/old" "$tmp"; then
+      pub=""
+      sudo exch -- "$tmp" "$conf"
+      return 6
+    fi
+  else
+    sudo install -m 644 -o root -g root -- "$work/new" "$tmp" || return 1
+    sudo ln -- "$tmp" "$conf" || return 6
+  fi
+  pub=$tmp
 }
 # Undo this script's change, and only that.
 restore() {
-  if ! cmp -s -- "$work/new" "$conf"; then
-    say "$conf was changed by someone else after this script wrote it; it was left as it is."
-    return 2
-  fi
+  local out
   if (( had_old )); then
-    put "$work/old" && cmp -s -- "$work/old" "$conf"
+    sudo exch -- "$pub" "$conf" || return 1
+    if ! same_as "$work/new" "$pub"; then
+      sudo exch -- "$pub" "$conf"
+      say "$conf was changed by someone else after this script wrote it; it was left as it is."
+      return 2
+    fi
+    same_as "$work/old" "$conf"
   else
-    sudo rm -f -- "$conf" && [[ ! -e $conf ]]
+    newstage || return 1
+    out=$tmp
+    sudo mv -f -T -- "$conf" "$out" || return 1
+    if ! same_as "$work/new" "$out"; then
+      sudo ln -- "$out" "$conf" || say "Someone else's version of $conf is kept at $out."
+      say "$conf was changed by someone else after this script wrote it; it was left as it is."
+      return 2
+    fi
+    [[ ! -e $conf ]]
   fi
 }
 
@@ -302,18 +347,16 @@ else
     say "$conf changed while this script was starting; nothing was written. Run it again."
     exit 6
   fi
-  if ! stage "$work/new"; then
-    say "Could not write $conf; nothing was changed."
-    exit 1
-  fi
-  if ! unchanged_since_read; then
-    say "$conf changed while this script was writing; nothing was changed. Run it again."
+  # The swap and its check run as one step: an interrupt waits until after.
+  trap '' HUP INT TERM
+  publish; rc=$?
+  trap on_interrupt HUP INT TERM
+  if (( rc == 6 )); then
+    say "$conf changed while this script was writing; it was left as it is. Run it again."
     exit 6
-  fi
-  if ! sudo mv -f -- "$tmp" "$conf" || ! cmp -s -- "$work/new" "$conf"; then
+  elif (( rc != 0 )); then
     if unchanged_since_read; then say "Could not write $conf; nothing was changed."; exit 1; fi
-    say "Could not write $conf."
-    restore || true
+    say "Could not write $conf, and it no longer holds what was read; check it by hand."
     exit 1
   fi
   wrote=1
