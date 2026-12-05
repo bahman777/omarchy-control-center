@@ -493,13 +493,18 @@ Item {
   function disableSudo() {
     sudoBusy = true
     // An active grant can be revoked without a password.
-    qc.runner.run(["omarchy-sudo-passwordless", "--disable"], function(code) {
-      q.sudoBusy = false
-      q.qc.toast(code === 0 ? "Passwordless sudo disabled" : "Could not disable passwordless sudo")
-      q.refreshSlow()
+    qc.runner.run(["omarchy-sudo-passwordless", "--disable"], function() {
+      // Judged by whether a grant is still active afterwards.
+      q.qc.runner.run(["omarchy-sudo-passwordless", "--active"], function(code) {
+        q.sudoBusy = false
+        q.sudoFree = code === 0
+        q.qc.toast(code !== 0 ? "Passwordless sudo disabled" : "Could not disable passwordless sudo")
+        q.refreshSlow()
+      })
     })
   }
   function enableSudo(duration) {
+    if (["15", "60", "1440", "permanent"].indexOf(String(duration)) < 0) return
     // Enabling stays in Omarchy's own flow: it shows the security warning and
     // asks for your password in a terminal.
     qc.launchTerminal("omarchy-sudo-passwordless " + duration)
@@ -534,7 +539,7 @@ Item {
     qc.runner.run(["python3", "-I", reminderTool, "list"], function(code, out) {
       try { q.reminders = (JSON.parse(out).reminders || []).slice(0, 20) } catch (e) { q.reminders = [] }
     })
-    qc.runner.run(["bash", "-c", "omarchy-sudo-passwordless --active"], function(code) { q.sudoFree = code === 0 })
+    qc.runner.run(["omarchy-sudo-passwordless", "--active"], function(code) { q.sudoFree = code === 0 })
     qc.runner.run(["omarchy-toggle-idle", "status"], function(code, out) {
       try { q.stayAwake = JSON.parse(out).enabled === true } catch (e) {}
     })
@@ -758,8 +763,10 @@ Item {
     case "firewall": {
       var on = fwEnabled
       qc.runner.run(["pkexec", "ufw"].concat(on ? ["disable"] : ["--force", "enable"]), function(code) {
-        if (code !== 0) q.qc.toast(code === 126 || code === 127 ? "Cancelled" : "Couldn't change the firewall")
-        q.refreshFirewall()
+        // Judged by ufw's saved state afterwards, not by the exit code.
+        q.refreshFirewall(function() {
+          if (q.fwEnabled === on) q.qc.toast(code === 126 || code === 127 ? "Cancelled" : "Couldn't change the firewall")
+        })
       })
       break
     }
@@ -796,24 +803,34 @@ Item {
   }
   function setChargeLimit(n) {
     n = Math.round(Number(n))
-    if (!chargeFileRe.test(chargeFile) || !(n >= 20 && n <= 100)) return
+    var file = chargeFile
+    if (!chargeFileRe.test(file) || !(n >= 20 && n <= 100)) return
     var old = chargeLimit
-    if (old > 0 && old < 100)
-      qc.runner.run(["sh", "-c", "mkdir -p \"$(dirname \"$1\")\" && echo \"$2\" > \"$1\"", "sh", chargeStateFile, String(old)], null)
-    chargeLimit = n
     var cmd = hasAsusctl ? ["asusctl", "battery", "limit", String(n)]
-      : ["pkexec", "sh", "-c", "echo \"$1\" > \"$2\"", "sh", String(n), chargeFile]
-    qc.runner.run(cmd, function(code) { if (code !== 0) q.qc.notify("Battery", "Couldn't change the charge limit"); q.refreshCharge() })
+      : ["pkexec", "sh", "-c", "echo \"$1\" > \"$2\"", "sh", String(n), file]
+    qc.runner.run(cmd, function(code) {
+      // Counts only if the battery now reports the new limit; the limit to
+      // switch back to is remembered only after that.
+      q.qc.runner.run(["cat", "--", file], function(c2, v) {
+        var now = String(v).trim()
+        var ok = c2 === 0 && /^\d{1,3}$/.test(now) && Number(now) === n
+        if (ok && old >= 20 && old < 100 && old !== n)
+          q.qc.runner.run(["sh", "-c", "umask 077; mkdir -p -- \"$(dirname -- \"$1\")\" && printf '%s\\n' \"$2\" > \"$1\"", "sh", q.chargeStateFile, String(old)], null)
+        if (!ok) q.qc.notify("Battery", code === 126 || code === 127 ? "Charge limit unchanged (cancelled)" : "Couldn't change the charge limit")
+        q.refreshCharge()
+      })
+    })
   }
 
   // ================================================================ firewall
   // ufw's state is in a file anyone can read; changing it asks for a password.
   property bool fwInstalled: false
   property bool fwEnabled: false
-  function refreshFirewall() {
+  function refreshFirewall(cb) {
     qc.runner.run(["sh", "-c", "command -v ufw >/dev/null || exit 3; grep -q '^ENABLED=yes' /etc/ufw/ufw.conf"], function(code) {
       q.fwInstalled = code !== 3
       q.fwEnabled = code === 0
+      if (cb) cb()
     })
   }
 

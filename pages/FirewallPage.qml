@@ -48,7 +48,7 @@ CcPage {
     return list
   }
 
-  function refresh() {
+  function refresh(cb) {
     cc.runner.run(["sh", "-c", "command -v ufw >/dev/null || exit 3; grep -E '^ENABLED=' /etc/ufw/ufw.conf; grep -E '^DEFAULT_INPUT_POLICY=' /etc/default/ufw; echo '@@4'; cat /etc/ufw/user.rules; echo '@@6'; cat /etc/ufw/user6.rules"], function(code, out) {
       if (code === 3) { page.installed = false; return }
       page.installed = true
@@ -66,6 +66,7 @@ CcPage {
         r.families = [r.family]; seen[key] = r; merged.push(r)
       })
       page.rules = merged
+      if (cb) cb()
     })
     cc.runner.run(["ip", "-o", "-f", "inet", "addr", "show", "scope", "global"], function(code, out) {
       var nets = []
@@ -86,18 +87,35 @@ CcPage {
   Component.onCompleted: refresh()
   Timer { interval: 5000; running: true; repeat: true; onTriggered: if (!page.busy) page.refresh() }
 
-  // Runs `pkexec ufw <args>` one after another; refreshes at the end.
-  function ufw(argLists, okText) {
+  // Runs `pkexec ufw <args>` one after another, then re-reads ufw's saved
+  // state; success is judged by check() on that state, not by exit codes.
+  function ufw(argLists, okText, check) {
     busy = true
-    var i = 0
+    var i = 0, cancelled = false
+    function done() {
+      page.refresh(function() {
+        page.busy = false
+        page.cc.toast(check() ? okText : cancelled ? "Cancelled" : "The firewall didn't accept that")
+      })
+    }
     function next() {
-      if (i >= argLists.length) { page.busy = false; if (okText) page.cc.toast(okText); page.refresh(); return }
-      page.cc.runner.run(["pkexec", "ufw"].concat(argLists[i++]), function(code, out) {
-        if (code !== 0) { page.busy = false; page.cc.toast(code === 126 || code === 127 ? "Cancelled" : "The firewall didn't accept that"); page.refresh(); return }
+      if (i >= argLists.length) { done(); return }
+      page.cc.runner.run(["pkexec", "ufw"].concat(argLists[i++]), function(code) {
+        if (code !== 0) { cancelled = code === 126 || code === 127; done(); return }
         next()
       })
     }
     next()
+  }
+  function hasRule(want) {
+    return rules.some(function(r) {
+      return r.action === want.action && r.port === want.port && r.from === want.from
+          && (want.proto === "any" || r.proto === want.proto)
+    })
+  }
+  function sameRule(a, b) {
+    return a.action === b.action && a.proto === b.proto && a.port === b.port && a.from === b.from
+        && a.to === b.to && a.sport === b.sport && a.iface === b.iface
   }
 
   // A rule back into ufw's own syntax (for deleting it).
@@ -154,7 +172,9 @@ CcPage {
         lists.push(a.concat(["from", f, "to", "any", "port", port]))
       })
     })
-    ufw(lists, "Port " + portText + " is open")
+    var wanted = []
+    protos.forEach(function(p) { froms.forEach(function(f) { wanted.push({ action: "allow", proto: p || "any", port: port, from: f }) }) })
+    ufw(lists, "Port " + portText + " is open", function() { return wanted.every(page.hasRule) })
     portField.text = ""
   }
 
@@ -178,14 +198,14 @@ CcPage {
       subtitle: page.enabled ? "Blocking connections you haven't allowed" : "Every connection to this computer is allowed"
       checked: page.enabled
       busy: page.busy
-      onToggled: page.ufw([page.enabled ? ["disable"] : ["--force", "enable"]], page.enabled ? "Firewall off" : "Firewall on")
+      onToggled: { var want = !page.enabled; page.ufw([want ? ["--force", "enable"] : ["disable"]], want ? "Firewall on" : "Firewall off", function() { return page.enabled === want }) }
     }
     CcChoiceRow {
       title: "Incoming connections"
       subtitle: "What happens to a connection no rule below allows"
       options: [{ value: "DROP", label: "Block" }, { value: "REJECT", label: "Refuse" }, { value: "ACCEPT", label: "Allow" }]
       value: page.inPolicy
-      onPicked: function(v) { page.ufw([["default", v === "DROP" ? "deny" : v === "REJECT" ? "reject" : "allow", "incoming"]], "Saved") }
+      onPicked: function(v) { page.ufw([["default", v === "DROP" ? "deny" : v === "REJECT" ? "reject" : "allow", "incoming"]], "Saved", function() { return page.inPolicy === v }) }
     }
   }
 
@@ -215,7 +235,7 @@ CcPage {
           tooltipText: page.inPolicy === "ACCEPT"
             ? "Remove this rule (asks for your password). Incoming connections are still allowed by default."
             : "Close this again (asks for your password)"
-          onClicked: page.ufw([["delete"].concat(page.spec(modelData))], "Removed")
+          onClicked: { var r = modelData; page.ufw([["delete"].concat(page.spec(r))], "Removed", function() { return !page.rules.some(function(x) { return page.sameRule(x, r) }) }) }
         }
       }
     }
@@ -244,7 +264,8 @@ CcPage {
           onClicked: {
             if (!blockRow.confirming) { page.confirmKey = page.ruleKey(blockRow.modelData); confirmTimer.restart(); return }
             page.confirmKey = ""
-            page.ufw([["delete"].concat(page.spec(blockRow.modelData))], "Block removed")
+            var r = blockRow.modelData
+            page.ufw([["delete"].concat(page.spec(r))], "Block removed", function() { return !page.rules.some(function(x) { return page.sameRule(x, r) }) })
           }
         }
       }

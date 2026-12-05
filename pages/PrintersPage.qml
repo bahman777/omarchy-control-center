@@ -123,14 +123,49 @@ CcPage {
   }
   function removeScanner(name) {
     var n = String(name)
-    if (!/^[A-Za-z0-9 _.-]+$/.test(n)) return
+    if (!/^[A-Za-z0-9 _.-]{1,40}$/.test(n)) return
+    editAirscan(["remove", n], n, "Removed scanner " + n, "Scanner not removed")
+  }
+
+  // Changes to /etc/sane.d/airscan.conf. tools/airscan.py works out the new
+  // file as you (only [devices] changes) and prints the SHA-256 of what it
+  // read plus the new contents. A fixed root step (one password) gets those
+  // contents on stdin, never from a path, takes a lock on /etc/sane.d, and
+  // replaces the file atomically only if it still has that hash: a change
+  // made meanwhile is never overwritten. The result is then read back.
+  readonly property string airscanTool: Qt.resolvedUrl("../tools/airscan.py").toString().replace(/^file:\/\//, "").replace(/\?.*$/, "")
+  readonly property string airscanApply: 'set -u
+f=/etc/sane.d/airscan.conf; d=/etc/sane.d
+case "$1" in *[!0-9a-f]*|"") exit 2;; esac
+[ ${#1} -eq 64 ] || exit 2
+exec 9< "$d" && flock -n 9 || { echo "another change is in progress" >&2; exit 7; }
+cur() { if [ -e "$f" ]; then sha256sum < "$f"; else printf "" | sha256sum; fi | cut -c1-64; }
+[ "$(cur)" = "$1" ] || { echo "the file changed meanwhile" >&2; exit 6; }
+t=$(mktemp "$d/.airscan.conf.XXXXXX") || exit 1
+trap \'rm -f -- "$t"\' EXIT
+trap \'exit 130\' HUP INT TERM
+head -c 1048577 > "$t" || exit 1
+[ "$(wc -c < "$t")" -le 1048576 ] || exit 2
+if [ -e "$f" ]; then chmod --reference="$f" -- "$t" && chown --reference="$f" -- "$t" || exit 1; else chmod 644 -- "$t"; fi
+[ "$(cur)" = "$1" ] || { echo "the file changed meanwhile" >&2; exit 6; }
+mv -f -- "$t" "$f"'
+  function editAirscan(args, n, okText, failText) {
     busy = n
-    // Deletes the `name = url` line (quoted or not) from [devices].
-    var esc = n.replace(/\./g, "\\.")
-    cc.runner.run(["pkexec", "sed", "-i", "-E", '/^\\s*"?' + esc + '"?\\s*=/d', "/etc/sane.d/airscan.conf"], function(code) {
-      page.busy = ""
-      page.cc.toast(code === 0 ? "Removed scanner " + n : "Scanner not removed")
-      page.readAirscanConf(); page.scanSane()
+    cc.runner.run(["python3", "-I", airscanTool].concat(args), function(code, out) {
+      if (code === 3) { page.busy = ""; page.cc.toast("Nothing to change"); return }
+      var i = String(out).indexOf("\n"), hash = i > 0 ? String(out).slice(0, i) : ""
+      if (code !== 0 || !/^[0-9a-f]{64}$/.test(hash)) { page.busy = ""; page.cc.toast(failText); return }
+      page.cc.runner.runWithInput(["pkexec", "/bin/sh", "-c", page.airscanApply, "sh", hash], String(out).slice(i + 1), function(c2) {
+        // Read it back: the change counts only if the file now says so.
+        var check = args[0] === "add" ? ["check", n, args[2]] : ["check", n]
+        page.cc.runner.run(["python3", "-I", page.airscanTool].concat(check), function(c3) {
+          page.busy = ""
+          var ok = c2 === 0 && (args[0] === "add" ? c3 === 0 : c3 === 1)
+          page.cc.toast(ok ? okText : c2 === 126 || c2 === 127 ? "Cancelled"
+                      : c2 === 6 ? "The scanner list changed meanwhile; try again" : failText)
+          page.readAirscanConf(); page.scanSane()
+        })
+      })
     })
   }
   // One row per physical scanner: the escl and airscan backends often both
@@ -189,30 +224,31 @@ CcPage {
     busy = q
     // Driverless (IPP Everywhere): no vendor driver needed for modern printers.
     cc.runner.run(["pkexec", "lpadmin", "-p", q, "-E", "-v", uri, "-m", "everywhere"], function(code) {
-      page.busy = ""
-      page.cc.toast(code === 0 ? "Added " + q : code === 126 || code === 127 ? "Cancelled" : "Could not add " + q + " (is it an IPP Everywhere printer?)")
-      page.refreshInstalled()
+      // Counts as added only if CUPS now lists the queue with that address.
+      page.cc.runner.run(["lpstat", "-v", q], function(c2, out) {
+        page.busy = ""
+        var ok = code === 0 && c2 === 0 && String(out).indexOf(uri) >= 0
+        page.cc.toast(ok ? "Added " + q : code === 126 || code === 127 ? "Cancelled" : "Could not add " + q + " (is it an IPP Everywhere printer?)")
+        page.refreshInstalled()
+      })
     })
   }
   function removePrinter(name) {
     if (!/^[\w.@-]+$/.test(name)) return
     busy = name
     cc.runner.run(["pkexec", "lpadmin", "-x", name], function(code) {
-      page.busy = ""
-      page.cc.toast(code === 0 ? "Removed " + name : "Not removed")
-      page.refreshInstalled()
+      // Counts as removed only if CUPS no longer knows the queue.
+      page.cc.runner.run(["lpstat", "-v", name], function(c2) {
+        page.busy = ""
+        page.cc.toast(code === 0 && c2 !== 0 ? "Removed " + name : code === 126 || code === 127 ? "Cancelled" : "Not removed")
+        page.refreshInstalled()
+      })
     })
   }
   function addScanner(name, url) {
     var n = String(name).replace(/[^A-Za-z0-9 _.-]+/g, "").trim().slice(0, 40)
-    if (n === "" || !/^https?:\/\/[A-Za-z0-9.:\[\]-]+(:\d+)?\/[A-Za-z0-9_\/.-]*$/.test(url)) { cc.toast("Enter a name and an eSCL address"); return }
-    busy = n
-    // Adds `"Name" = URL` under [devices] in sane-airscan's config.
-    cc.runner.run(["pkexec", "sed", "-i", "/^\\[devices\\]/a \"" + n + "\" = " + url, "/etc/sane.d/airscan.conf"], function(code) {
-      page.busy = ""
-      page.cc.toast(code === 0 ? "Added scanner " + n : "Scanner not added")
-      page.scanSane()
-    })
+    if (n === "" || !/^https?:\/\/[A-Za-z0-9.:\[\]-]+(:\d{1,5})?\/[A-Za-z0-9_\/.-]{0,200}$/.test(url)) { cc.toast("Enter a name and an eSCL address"); return }
+    editAirscan(["add", n, url], n, "Added scanner " + n, "Scanner not added")
   }
 
   // ------------------------------------------------------------ printers

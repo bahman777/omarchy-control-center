@@ -17,6 +17,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import tempfile
 import re
 import sys
 import urllib.request
@@ -29,6 +30,21 @@ STALE_SECS = 15 * 60
 PALETTE = ["#4f8cf7", "#3fb98f", "#e0688a", "#e8a33d", "#c07ee8", "#47b5c4"]
 JOIN_RE = re.compile(r"https://(?:[\w-]+\.)?(?:meet\.google\.com|zoom\.us|teams\.microsoft\.com|teams\.live\.com|webex\.com)/[^\s\"<>\\]+")
 
+
+
+def write_atomic(path, text):
+    """Replace path with text via a unique temp file in the same folder."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix="." + os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 def feed_id(url):
     return hashlib.sha1(url.encode()).hexdigest()[:10]
@@ -84,11 +100,8 @@ def load():
 
 def save(s):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    tmp = STATE + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(s, f, indent=1)
-    os.replace(tmp, STATE)
+    # Private links: mkstemp always creates a fresh file, mode 600.
+    write_atomic(STATE, json.dumps(s, indent=1))
 
 
 def fetch(feed, refresh):
@@ -115,10 +128,7 @@ def fetch(feed, refresh):
             text = data.decode("utf-8", errors="replace")
             if "BEGIN:VCALENDAR" not in text:
                 raise ValueError("not an iCal (.ics) calendar")
-            tmp = cache + ".tmp"
-            with open(tmp, "w") as f:
-                f.write(text)
-            os.replace(tmp, cache)
+            write_atomic(cache, text)
         except Exception as e:  # network down, 404, bad link: keep the cache
             err = str(e)[:200]
     try:

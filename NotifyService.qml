@@ -423,7 +423,9 @@ Scope {
     if (dnd && n.urgency !== NotificationUrgency.Critical) return
     var name = String(h["sound-name"] || ""), file = String(h["sound-file"] || "")
     if (file.indexOf("file://") === 0) file = decodeURIComponent(file.slice(7))
-    if (file !== "" && file.charAt(0) === "/" && file.indexOf("\n") < 0)
+    // A sender may name a file: only an audio file by absolute path, never
+    // device or kernel files (a sender could otherwise make us read /dev/*).
+    if (/^\/(?!dev\/|proc\/|sys\/|run\/)[^\n\0]{1,4000}\.(oga|ogg|wav|flac|mp3|opus)$/i.test(file) && file.indexOf("/../") < 0)
       Quickshell.execDetached(["canberra-gtk-play", "-f", file, "-d", "Notification"])
     else if (/^[A-Za-z0-9._-]{1,64}$/.test(name))
       Quickshell.execDetached(["canberra-gtk-play", "-i", name, "-d", "Notification"])

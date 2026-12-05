@@ -15,6 +15,7 @@ import datetime as dt
 import json
 import math
 import os
+import tempfile
 import re
 import shutil
 import stat
@@ -77,12 +78,24 @@ def load():
     return read_conf_defaults()
 
 
+def write_atomic(path, text):
+    """Replace path with text via a unique temp file in the same folder."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix="." + os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def save(s):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    tmp = STATE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(s, f, indent=1)
-    os.replace(tmp, STATE)
+    write_atomic(STATE, json.dumps(s, indent=1))
 
 
 def latlon():
@@ -193,10 +206,7 @@ def apply(s):
         return False
     if cur is not None and not cur.startswith(HEADER) and not os.path.exists(BACKUP):
         shutil.copy2(CONF, BACKUP)
-    tmp = CONF + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(text)
-    os.replace(tmp, CONF)
+    write_atomic(CONF, text)
     restart_hyprsunset()
     return True
 

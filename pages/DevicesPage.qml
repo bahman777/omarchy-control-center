@@ -87,7 +87,10 @@ for e in json.load(sys.stdin):
           if (lab && e.services.indexOf(lab) < 0) e.services.push(lab)
         }
       })
-      var ips = Object.keys(neigh).filter(function(ip) { return ip !== page.self })
+      // Only well-formed IPv4 and MAC addresses reach the lookup script.
+      var ips = Object.keys(neigh).filter(function(ip) {
+        return ip !== page.self && /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/.test(neigh[ip])
+      })
       if (ips.length === 0) { page.devices = []; page.scanning = false; return }
       page.cc.runner.sh(page.resolveScript, ips.map(function(ip) { return ip + "," + neigh[ip] }), function(c2, o2) {
         var info = {}
