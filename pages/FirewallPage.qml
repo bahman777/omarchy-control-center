@@ -87,105 +87,140 @@ CcPage {
   Component.onCompleted: refresh()
   Timer { interval: 5000; running: true; repeat: true; onTriggered: if (!page.busy) page.refresh() }
 
-  // One authorization for the whole change: a fixed root script gets each
-  // ufw command as one argument (validated words, no shell parsing of data)
-  // and runs them in order with interrupts held off. If one fails, the rules
-  // this batch already added are deleted again, so a change is all or
-  // nothing; one it couldn't delete is reported and the page says so.
-  // Success is then judged by check() on ufw's saved state, not exit codes.
-  readonly property string ufwBatch: 'set -u
-trap "" HUP INT TERM
-export LC_ALL=C
-for g in "$@"; do case "$g" in ""|*[!A-Za-z0-9.:/_\\ -]*) exit 2;; esac; done
-# A rule this page adds has one form: <action> in [proto P] from F to any port N.
-# Before anything runs, every such rule is checked against the saved rules
-# (IPv4 and IPv6): if one with the same protocol, port and source exists, with
-# any action, nothing is run, so the batch never touches a rule you had.
-spec() { # sets act proto port from, or fails
-  local w=($1); act=${w[0]}; proto=any
-  case "$act" in allow|deny|reject|limit) ;; *) return 1;; esac
-  [ "${w[1]:-}" = in ] || return 1
-  local i=2
-  if [ "${w[2]:-}" = proto ]; then proto=${w[3]:-}; i=4; case "$proto" in tcp|udp) ;; *) return 1;; esac; fi
-  [ "${w[i]:-}" = from ] && [ "${w[i+2]:-}" = to ] && [ "${w[i+3]:-}" = any ] && [ "${w[i+4]:-}" = port ] && [ ${#w[@]} -eq $((i+6)) ] || return 1
-  from=${w[i+1]}; port=${w[i+5]}
-}
-# Whether a rule ufw would treat as the same one (any action) is saved,
-# decided by ufw itself: its own parser builds the rule (and its IPv6 twin
-# for "from any"), its backend loads user.rules/user6.rules, and its own
-# UFWRule.match compares them, so addresses are normalised exactly as ufw
-# does. Exit 8 = exists, 0 = not saved; anything else (an error) refuses.
-pycheck=$(cat <<"PY"
-import sys, gettext
+  // One authorization for the whole change: a fixed root program gets each
+  // ufw command as one argument (validated words, never shell-parsed) and
+  // runs them through ufw's own library, inside the lock every ufw command
+  // takes (/run/ufw.lock), with interrupts held off. Holding that lock from
+  // the first check to the last write means no other ufw command can save a
+  // matching rule in between. A rule that already exists (as ufw matches
+  // rules, any action) refuses the batch before anything changes. If a
+  // command fails, the rules this batch added are deleted again; one it
+  // couldn't delete is reported. Success is then judged by check() on ufw's
+  // saved state, not exit codes.
+  readonly property string ufwBatch: 'import sys, os, re, signal, gettext
+for s in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    signal.signal(s, signal.SIG_IGN)
+os.environ["LC_ALL"] = "C"
 gettext.install("ufw")
+WORD = re.compile("^[A-Za-z0-9.:/_-]+$")
+ACTIONS = ("allow", "deny", "reject", "limit")
+
+def add_form(w):
+    # The one form this page adds: <action> in [proto tcp|udp] from F to any port N
+    if len(w) < 2 or w[0] not in ACTIONS or w[1] != "in":
+        return False
+    i = 2
+    if len(w) > 3 and w[2] == "proto":
+        if w[3] not in ("tcp", "udp"):
+            return False
+        i = 4
+    return len(w) == i + 6 and w[i] == "from" and w[i + 2] == "to" and w[i + 3] == "any" and w[i + 4] == "port"
+
+cmds = []
+for g in sys.argv[1:]:
+    w = g.split(" ")
+    if not all(WORD.match(x) for x in w):
+        sys.exit(2)
+    if w[0] in ACTIONS:
+        if not add_form(w):
+            sys.exit(2)
+        cmds.append(("add", w))
+    elif w[0] == "delete" and len(w) > 1 and w[1] in ACTIONS:
+        cmds.append(("delete", w))
+    elif w == ["--force", "enable"] or w == ["disable"] or (
+            len(w) == 3 and w[0] == "default" and w[1] in ("allow", "deny", "reject") and w[2] == "incoming"):
+        cmds.append(("other", w))
+    else:
+        sys.exit(2)
+
 try:
-    import ufw.frontend, ufw.common
-    args = sys.argv[1:]
+    import ufw.frontend, ufw.common, ufw.util
     # ufw checks the permissions of the program running it (argv[0]); that
     # is ufw itself here, as when the ufw command runs.
     sys.argv[0] = "/usr/bin/ufw"
-    pr = ufw.frontend.parse_command(["ufw"] + args)
-    rule, iptype = pr.data["rule"], pr.data["iptype"]
-    saved = ufw.frontend.UFWFrontend(True).backend.get_rules()
-    for v6 in {"v4": [False], "v6": [True], "both": [False, True]}[iptype]:
-        c = rule.dup_rule(); c.set_v6(v6); c.normalize()
-        if any(ufw.common.UFWRule.match(e, c) in (0, -1, -2) for e in saved):
+    # The lock every ufw command holds while it reads and writes its rules.
+    # Held from the first check to the last write (and any undo), so no
+    # other ufw command can change the rules in between.
+    lock = ufw.util.create_lock("/run/ufw.lock")
+    parsed = [(k, w, ufw.frontend.parse_command(["ufw"] + w)) for k, w in cmds]
+except BaseException as e:
+    print("refused: %s" % e, file=sys.stderr)
+    sys.exit(2)
+
+def copies(pr):
+    # The rule as ufw stores it: normalised, IPv4 and/or IPv6 by its iptype.
+    out = []
+    for v6 in {"v4": [False], "v6": [True], "both": [False, True]}[pr.data["iptype"]]:
+        c = pr.data["rule"].dup_rule(); c.set_v6(v6); c.normalize(); out.append(c)
+    return out
+
+def saved():
+    # Read back from the rule files, not from what a command reported.
+    return ufw.frontend.UFWFrontend(True).backend.get_rules()
+
+def run(pr):
+    ui = ufw.frontend.UFWFrontend(False)
+    if "rule" in pr.data:
+        res = ui.do_action(pr.action, pr.data["rule"], pr.data["iptype"], pr.force)
+    else:
+        res = ui.do_action(pr.action, "", "", pr.force)
+    if res:
+        print(res, file=sys.stderr)
+
+def present(pr, exact):
+    # exact: this very rule; otherwise any rule ufw would treat as the same
+    # one (another action or comment), which an add would replace.
+    rules = saved()
+    ok = (0,) if exact else (0, -1, -2)
+    return [any(ufw.common.UFWRule.match(e, c) in ok for e in rules) for c in copies(pr)]
+
+try:
+    # A rule ufw already has (any action) is never added over.
+    for k, w, pr in parsed:
+        if k == "add" and any(present(pr, False)):
+            print("exists: %s" % " ".join(w), file=sys.stderr)
             sys.exit(8)
 except SystemExit:
     raise
 except BaseException as e:
     print("check failed: %s" % e, file=sys.stderr)
     sys.exit(2)
-sys.exit(0)
-PY
-)
-exists() { python3 -I -c "$pycheck" "$@" >/dev/null; }
-for g in "$@"; do
-  read -ra a <<< "$g"
-  case "${a[0]}" in
-    allow|deny|reject|limit)
-      spec "$g" || exit 2
-      exists "${a[@]}"; rc=$?
-      [ $rc = 8 ] && { echo "exists: $g" >&2; exit 8; }
-      [ $rc = 0 ] || exit 2 ;;
-    delete|default|disable|--force) ;;
-    *) exit 2 ;;
-  esac
-done
-# Only what ufw itself reports as new belongs to this batch and is undone if
-# a later command fails. A rule that appeared after the check is never
-# touched, and is reported (exit 5).
-added=(); foreign=0
-for g in "$@"; do
-  read -ra a <<< "$g"
-  ours=0
-  case "${a[0]}" in allow|deny|reject|limit)
-    # Checked again right before it runs: a rule saved meanwhile is left
-    # alone and reported, never added over.
-    exists "${a[@]}"; rc=$?
-    if [ $rc != 0 ]; then foreign=1; out=""; rc=$(( rc == 8 ? 0 : 1 )); else
-      out=$(ufw "${a[@]}" 2>&1); rc=$?
-      # Ours: "Rule added", or "Rules updated" (what ufw says for any change
-      # while the firewall is off), and never "Skipping"/"Rule updated".
-      printf "%s\\n" "$out" | grep -qE "^Rule added|^Rules updated" && ours=1
-      printf "%s\\n" "$out" | grep -qE "^Skipping|^Rule updated" && { foreign=1; ours=0; }
-    fi ;;
-  *) out=$(ufw "${a[@]}" 2>&1); rc=$? ;;
-  esac
-  [ $ours = 1 ] && added+=("$g")
-  if [ $rc -ne 0 ]; then
-    left=0
-    for d in "${added[@]}"; do read -ra r <<< "$d"; ufw delete "${r[@]}" >/dev/null 2>&1 || left=1; done
-    [ $left = 1 ] || [ $foreign = 1 ] && exit 4
-    exit 3
-  fi
-done
-[ $foreign = 1 ] && exit 5
-exit 0'
+
+added = []
+for k, w, pr in parsed:
+    try:
+        run(pr)
+        if k == "add":
+            # Absent before (checked under the lock), present now: a rule
+            # this batch added, the only kind it ever deletes again.
+            if not all(present(pr, True)):
+                raise RuntimeError("not saved: %s" % " ".join(w))
+            added.append(w)
+    except BaseException as e:
+        print("failed: %s: %s" % (" ".join(w), e), file=sys.stderr)
+        left = 0
+        # An add that failed halfway (IPv4 saved, IPv6 not) was still made
+        # by this batch: nothing matching it was saved before it ran.
+        try:
+            if k == "add" and any(present(pr, True)):
+                added.append(w)
+        except BaseException:
+            left = 1
+        for a in reversed(added):
+            try:
+                d = ufw.frontend.parse_command(["ufw", "delete"] + a)
+                run(d)
+                if any(present(d, True)):
+                    left = 1
+            except BaseException as e2:
+                print("undo failed: %s: %s" % (" ".join(a), e2), file=sys.stderr)
+                left = 1
+        sys.exit(4 if left else 3)
+sys.exit(0)'
   function ufw(argLists, okText, check, partial) {
     busy = true
     var groups = argLists.map(function(l) { return l.join(" ") })
-    page.cc.runner.run(["pkexec", "/bin/bash", "-c", ufwBatch, "ufw-batch"].concat(groups), function(code) {
+    page.cc.runner.run(["pkexec", "/usr/bin/python3", "-I", "-c", ufwBatch].concat(groups), function(code) {
       page.refresh(function() {
         page.busy = false
         var msg = check() ? okText
@@ -193,7 +228,6 @@ exit 0'
           : code === 126 || code === 127 ? "Cancelled"
           : code === 8 ? "A rule for that port and source already exists; change or remove it first"
           : code === 4 ? "The firewall failed midway and couldn't undo everything; check the rules below"
-          : code === 5 ? "A matching rule appeared meanwhile and was left as it is; check the rules below"
           : "The firewall didn't accept that; nothing was changed"
         page.cc.toast(msg)
       })
