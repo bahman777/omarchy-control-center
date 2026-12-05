@@ -150,8 +150,8 @@ CcPage {
   // WireGuard (.conf) and OpenVPN (.ovpn) files from Downloads, Documents and
   // home, or any path, imported with NetworkManager. A WireGuard file's name
   // becomes the interface name (15 characters max), so a longer one is
-  // copied under a short name to the private runtime folder and removed
-  // right after the import: the file holds a private key.
+  // copied under a short name into a fresh private directory that is removed
+  // as soon as the import ends: the file holds a private key.
   property var vpnFiles: []           // [{ type, path, name }]
   property bool openvpnSupport: true
   property bool importing: false
@@ -176,11 +176,17 @@ CcPage {
     var type = vpnType(path)
     if (type === "openvpn" && !page.openvpnSupport) { page.cc.toast("Install OpenVPN support first"); return }
     importing = true
+    // A renamed WireGuard copy goes into a fresh private directory (mktemp -d,
+    // mode 700) inside the session's runtime directory, never a fixed path or
+    // /tmp, and the directory is removed on any exit, interruptions included.
     var script = type === "wireguard"
-      ? "f=\"$1\"; b=$(basename \"$f\" .conf); n=$(printf '%s' \"$b\" | tr -c 'A-Za-z0-9_-' '_' | cut -c1-15); " +
-        "if [ \"$n\" != \"$b\" ]; then d=\"${XDG_RUNTIME_DIR:-/tmp}/cc-vpn\"; umask 077; mkdir -p \"$d\"; cp \"$f\" \"$d/$n.conf\" || exit 1; " +
-        "nmcli connection import type wireguard file \"$d/$n.conf\"; r=$?; rm -f \"$d/$n.conf\"; exit $r; fi; " +
-        "nmcli connection import type wireguard file \"$f\""
+      ? "f=\"$1\"; b=$(basename -- \"$f\" .conf); n=$(printf '%s' \"$b\" | tr -c 'A-Za-z0-9_-' '_' | cut -c1-15); " +
+        "if [ \"$n\" = \"$b\" ]; then exec nmcli connection import type wireguard file \"$f\"; fi; " +
+        "[ -n \"$XDG_RUNTIME_DIR\" ] && [ -d \"$XDG_RUNTIME_DIR\" ] && [ -O \"$XDG_RUNTIME_DIR\" ] || { echo 'no private runtime directory' >&2; exit 1; }; " +
+        "umask 077; d=$(mktemp -d -- \"$XDG_RUNTIME_DIR/cc-vpn.XXXXXXXX\") || exit 1; " +
+        "trap 'rm -rf -- \"$d\"' EXIT; trap 'exit 130' HUP INT TERM; " +
+        "cp -- \"$f\" \"$d/$n.conf\" || exit 1; " +
+        "nmcli connection import type wireguard file \"$d/$n.conf\""
       : "nmcli connection import type openvpn file \"$1\""
     page.cc.runner.run(["sh", "-c", script, "sh", path], function(code, out) {
       page.importing = false

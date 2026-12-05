@@ -109,8 +109,12 @@ say() {
 # Ctrl+C or a closed terminal: if this run had already published its config,
 # undo it the same way a failed rebuild is undone (put the file back, rebuild,
 # verify), with further interrupts ignored (and so ignored by the rollback's
-# own rebuild too), then report failed.
+# own rebuild too), then report failed. undo_change and everything it uses are
+# defined before the config is written, and a rebuild in progress is never
+# interrupted (see rebuild_verified).
+ignore_signals=0
 on_interrupt() {
+  ignore_signals=1
   trap '' HUP INT TERM
   say "Interrupted."
   if [[ -n $work && -f $work/new ]] && ! cmp -s -- "$work/old" "$work/new" && cmp -s -- "$work/new" "$conf"; then
@@ -206,6 +210,34 @@ restore() {
   fi
 }
 
+# Undo this run's change after a failed rebuild or an interruption: put the
+# file back (only if it still holds exactly what this run wrote), then rebuild
+# and verify, so the setting and the boot image agree again.
+undo_change() {
+  # Once undoing starts it runs to the end: interrupts are ignored from here
+  # on, and so are they by the commands it runs.
+  ignore_signals=1
+  trap '' HUP INT TERM
+  if restore; then
+    say "$conf was put back as it was; rebuilding the boot image with it…"
+    if rebuild_verified; then
+      say "The boot image matches the previous setting again; nothing changed."
+    else
+      say "The boot image could NOT be verified after putting the setting back."
+      say "Rebuild it by hand before restarting:  sudo ${rebuild[*]}"
+    fi
+  else
+    if (( had_old )); then
+      say "Before this script changed $conf, it read:"
+      while IFS= read -r line || [[ -n $line ]]; do say "    $line"; done < "$work/old"
+    else
+      say "$conf did not exist before this script created it."
+    fi
+    say "Fix it, then rebuild the boot image before restarting:  sudo ${rebuild[*]}"
+  fi
+}
+
+
 # ------------------------------------------------------------ the boot image
 # Rebuild, then check EVERY boot image the bootloader can start from (each
 # UKI in $ESP/EFI/Linux, fallback included, or each /boot/initramfs-*.img),
@@ -218,8 +250,13 @@ restore() {
 # your temporary directory.
 rebuild_verified() {
   : > "$work/stamp"; sleep 1
-  echo "Rebuilding the boot image…"
+  echo "Rebuilding the boot image (this can't be interrupted)…"
+  # A half-built boot image is the one state to never leave behind, so the
+  # rebuild runs with interrupts ignored (inherited by the rebuild tool): a
+  # Ctrl+C or a closed terminal waits until it has finished.
+  trap '' HUP INT TERM
   sudo "${rebuild[@]}" || say "The rebuild reported an error; checking the images anyway…"
+  (( ignore_signals )) || trap on_interrupt HUP INT TERM
   echo "Checking every boot image…"
   local images=() fresh=() img got
   if [[ -n $esp ]]; then
@@ -281,29 +318,6 @@ else
   fi
   wrote=1
 fi
-
-# Undo this run's change after a failed rebuild or an interruption: put the
-# file back (only if it still holds exactly what this run wrote), then rebuild
-# and verify, so the setting and the boot image agree again.
-undo_change() {
-  if restore; then
-    say "$conf was put back as it was; rebuilding the boot image with it…"
-    if rebuild_verified; then
-      say "The boot image matches the previous setting again; nothing changed."
-    else
-      say "The boot image could NOT be verified after putting the setting back."
-      say "Rebuild it by hand before restarting:  sudo ${rebuild[*]}"
-    fi
-  else
-    if (( had_old )); then
-      say "Before this script changed $conf, it read:"
-      while IFS= read -r line || [[ -n $line ]]; do say "    $line"; done < "$work/old"
-    else
-      say "$conf did not exist before this script created it."
-    fi
-    say "Fix it, then rebuild the boot image before restarting:  sudo ${rebuild[*]}"
-  fi
-}
 
 if ! rebuild_verified; then
   say "The boot image could not be verified."

@@ -775,20 +775,28 @@ Item {
   property string chargeFile: ""
   property bool hasAsusctl: false
   readonly property string chargeStateFile: Quickshell.env("HOME") + "/.local/state/omarchy/control-center/charge-limit"
+  // Discovery and the saved value are read separately: only sysfs supplies the
+  // file that is written, and only a path of exactly this shape is accepted.
+  readonly property var chargeFileRe: /^\/sys\/class\/power_supply\/[A-Za-z0-9_.:-]+\/charge_control_end_threshold$/
   function refreshCharge() {
-    qc.runner.run(["sh", "-c", "command -v asusctl >/dev/null && echo asus; ls /sys/class/power_supply/*/charge_control_end_threshold 2>/dev/null | head -1; cat \"$1\" 2>/dev/null", "sh", chargeStateFile], function(code, out) {
+    qc.runner.run(["sh", "-c", "command -v asusctl >/dev/null && echo asus; for f in /sys/class/power_supply/*/charge_control_end_threshold; do [ -f \"$f\" ] && { echo \"$f\"; break; }; done"], function(code, out) {
       var lines = String(out).split("\n").map(function(l) { return l.trim() }).filter(function(l) { return l !== "" })
       q.hasAsusctl = lines.indexOf("asus") >= 0
-      var file = lines.filter(function(l) { return l.indexOf("/sys/") === 0 })[0] || ""
+      var file = lines.filter(function(l) { return q.chargeFileRe.test(l) })[0] || ""
       q.chargeFile = file
-      var saved = Number(lines.filter(function(l) { return /^\d+$/.test(l) })[0])
-      if (saved >= 20 && saved < 100) q.savedChargeLimit = saved
       if (!file || !q.hasBattery) { q.chargeLimit = -1; return }
-      q.qc.runner.run(["cat", file], function(c2, v) { var n = parseInt(String(v), 10); q.chargeLimit = c2 === 0 && n > 0 ? n : -1 })
+      q.qc.runner.run(["cat", "--", file], function(c2, v) { var n = parseInt(String(v), 10); q.chargeLimit = c2 === 0 && n > 0 ? n : -1 })
+    })
+    // The remembered limit (to switch back to) is only ever a number here.
+    qc.runner.run(["cat", "--", chargeStateFile], function(code, out) {
+      var t = String(out).trim()
+      var saved = /^\d{2,3}$/.test(t) ? Number(t) : NaN
+      if (saved >= 20 && saved < 100) q.savedChargeLimit = saved
     })
   }
   function setChargeLimit(n) {
-    if (!chargeFile) return
+    n = Math.round(Number(n))
+    if (!chargeFileRe.test(chargeFile) || !(n >= 20 && n <= 100)) return
     var old = chargeLimit
     if (old > 0 && old < 100)
       qc.runner.run(["sh", "-c", "mkdir -p \"$(dirname \"$1\")\" && echo \"$2\" > \"$1\"", "sh", chargeStateFile, String(old)], null)
