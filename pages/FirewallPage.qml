@@ -95,19 +95,62 @@ CcPage {
   // Success is then judged by check() on ufw's saved state, not exit codes.
   readonly property string ufwBatch: 'set -u
 trap "" HUP INT TERM
-for g in "$@"; do case "$g" in ""|*[!A-Za-z0-9.:/_\ -]*) exit 2;; esac; done
-added=()
+export LC_ALL=C
+for g in "$@"; do case "$g" in ""|*[!A-Za-z0-9.:/_\\ -]*) exit 2;; esac; done
+# A rule this page adds has one form: <action> in [proto P] from F to any port N.
+# Before anything runs, every such rule is checked against the saved rules
+# (IPv4 and IPv6): if one with the same protocol, port and source exists, with
+# any action, nothing is run, so the batch never touches a rule you had.
+spec() { # sets act proto port from, or fails
+  local w=($1); act=${w[0]}; proto=any
+  case "$act" in allow|deny|reject|limit) ;; *) return 1;; esac
+  [ "${w[1]:-}" = in ] || return 1
+  local i=2
+  if [ "${w[2]:-}" = proto ]; then proto=${w[3]:-}; i=4; case "$proto" in tcp|udp) ;; *) return 1;; esac; fi
+  [ "${w[i]:-}" = from ] && [ "${w[i+2]:-}" = to ] && [ "${w[i+3]:-}" = any ] && [ "${w[i+4]:-}" = port ] && [ ${#w[@]} -eq $((i+6)) ] || return 1
+  from=${w[i+1]}; port=${w[i+5]}
+}
+awkprog=$(cat <<"AWK"
+function anyaddr(a) { return a == "0.0.0.0/0" || a == "::/0" || a == "any" }
+/^### tuple ### / {
+  dir = ""; for (j = 10; j <= NF; j++) if ($j ~ /^(in|out)(_|$)/) { dir = $j; break }
+  src_ok = (from == "any") ? anyaddr($9) : ($9 == from)
+  if ($5 == p && $6 == port && anyaddr($7) && $8 == "any" && src_ok && dir == "in") found = 1
+}
+END { exit !found }
+AWK
+)
+exists() { awk -v p="$proto" -v port="$port" -v from="$from" "$awkprog" /etc/ufw/user.rules /etc/ufw/user6.rules; }
 for g in "$@"; do
   read -ra a <<< "$g"
-  case "${a[0]}" in allow|deny|reject|limit|delete|default|disable|--force) ;; *) exit 2;; esac
-  if ufw "${a[@]}" >/dev/null; then
-    case "${a[0]}" in allow|deny|reject|limit) added+=("$g");; esac
-  else
+  case "${a[0]}" in
+    allow|deny|reject|limit) spec "$g" || exit 2; if exists; then echo "exists: $g" >&2; exit 8; fi ;;
+    delete|default|disable|--force) ;;
+    *) exit 2 ;;
+  esac
+done
+# Only what ufw itself reports as "Rule added" belongs to this batch and is
+# undone if a later command fails. A "Skipping" or "Rule updated" (a rule that
+# appeared after the check) is never touched, and is reported (exit 5).
+added=(); foreign=0
+for g in "$@"; do
+  read -ra a <<< "$g"
+  out=$(ufw "${a[@]}" 2>&1); rc=$?
+  ours=0
+  case "${a[0]}" in allow|deny|reject|limit)
+    printf "%s\\n" "$out" | grep -q "^Rule added" && ours=1
+    printf "%s\\n" "$out" | grep -qE "^Skipping|^Rule updated" && { foreign=1; ours=0; } ;;
+  esac
+  [ $ours = 1 ] && added+=("$g")
+  if [ $rc -ne 0 ]; then
     left=0
-    for d in "${added[@]}"; do read -ra r <<< "$d"; ufw delete "${r[@]}" >/dev/null || left=1; done
-    exit $(( left ? 4 : 3 ))
+    for d in "${added[@]}"; do read -ra r <<< "$d"; ufw delete "${r[@]}" >/dev/null 2>&1 || left=1; done
+    [ $left = 1 ] || [ $foreign = 1 ] && exit 4
+    exit 3
   fi
-done'
+done
+[ $foreign = 1 ] && exit 5
+exit 0'
   function ufw(argLists, okText, check, partial) {
     busy = true
     var groups = argLists.map(function(l) { return l.join(" ") })
@@ -117,7 +160,9 @@ done'
         var msg = check() ? okText
           : partial && partial() ? "Only part of that change is active; check the rules below"
           : code === 126 || code === 127 ? "Cancelled"
+          : code === 8 ? "A rule for that port and source already exists; change or remove it first"
           : code === 4 ? "The firewall failed midway and couldn't undo everything; check the rules below"
+          : code === 5 ? "A matching rule appeared meanwhile and was left as it is; check the rules below"
           : "The firewall didn't accept that; nothing was changed"
         page.cc.toast(msg)
       })
