@@ -94,7 +94,26 @@ CcPage {
     })
   }
 
-  onConnectedChanged: detailsLater.restart()
+  // Hotel / airport sign-in pages. `connectivity check` makes NetworkManager
+  // probe now (it otherwise checks only every few minutes). The background
+  // service (quick/CaptivePortal.qml) opens the page by itself; this is the
+  // manual way back to it.
+  property string connectivity: "unknown"
+  readonly property bool signInNeeded: connected !== null && (connectivity === "portal" || connectivity === "limited")
+  function checkConnectivity() {
+    cc.runner.run(["env", "LC_ALL=C", "timeout", "6", "nmcli", "networking", "connectivity", "check"], function(code, out) {
+      page.connectivity = String(out).trim() || "unknown"
+    })
+  }
+  function openSignIn() {
+    Quickshell.execDetached(["omarchy-network-captive-portal", "http://ping.omacom.io/nm-check.txt"])
+    cc.toast("Opening the network's sign-in page…")
+  }
+  Timer { id: connectivityLater; interval: 2500; onTriggered: page.checkConnectivity() }
+  Timer { interval: 10000; running: page.signInNeeded; repeat: true; onTriggered: page.checkConnectivity() }
+  Component.onCompleted: checkConnectivity()
+
+  onConnectedChanged: { detailsLater.restart(); connectivityLater.restart() }
   Timer { id: detailsLater; interval: 800; onTriggered: page.refreshDetails() }
   Timer { interval: 5000; running: true; repeat: true; triggeredOnStart: true; onTriggered: page.refreshDetails() }
 
@@ -111,6 +130,20 @@ CcPage {
         : page.connected ? "Connected to " + page.connected.ssid : "Not connected"
       checked: page.enabled
       onToggled: Networking.wifiEnabled = !Networking.wifiEnabled
+    }
+  }
+
+  CcGroup {
+    visible: page.signInNeeded
+    title: "Sign in required"
+    CcRow {
+      icon: Icons.wifi
+      title: page.connectivity === "portal" ? (page.connected ? page.connected.ssid : "") + " needs you to sign in"
+                                            : "Connected, but no internet yet"
+      subtitle: page.connectivity === "portal"
+        ? "Hotel and public Wi-Fi: accept the terms or enter your details. A Tailscale exit node is paused until you're online."
+        : "If this network has a sign-in page, open it here."
+      CcButton { text: "Sign in"; onClicked: page.openSignIn() }
     }
   }
 
