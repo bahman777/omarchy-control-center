@@ -8,9 +8,26 @@
 # input; level meters (pavucontrol, peak monitors) and recordings of an
 # output's monitor (visualisers, screen recorders' system audio) aren't.
 
-cam=$(find /proc/[0-9]*/fd -maxdepth 1 -lname '/dev/video*' 2>/dev/null |
-  cut -d/ -f3 | sort -u | while read -r pid; do cat "/proc/$pid/comm" 2>/dev/null; done |
-  grep -vxE 'pipewire|wireplumber' | sort -u | paste -sd, -)
+# Only real cameras count: udev marks them ID_V4L_CAPABILITIES=:capture:.
+# Hardware video decoders/encoders are /dev/video* too (the M2's "avd",
+# opened by the owe wallpaper engine) and used to show as "camera in use".
+capdev=()
+for v in /dev/video*; do
+  [ -c "$v" ] || continue
+  mm=$(stat -c '%t %T' "$v" 2>/dev/null) || continue
+  set -- $mm
+  if grep -qs '^E:ID_V4L_CAPABILITIES=.*:capture:' "/run/udev/data/c$((16#$1)):$((16#$2))"; then
+    capdev+=("$v")
+  fi
+done
+cam=""
+if [ ${#capdev[@]} -gt 0 ]; then
+  lname=()
+  for v in "${capdev[@]}"; do lname+=(${lname:+-o} -lname "$v"); done
+  cam=$(find /proc/[0-9]*/fd -maxdepth 1 \( "${lname[@]}" \) 2>/dev/null |
+    cut -d/ -f3 | sort -u | while read -r pid; do cat "/proc/$pid/comm" 2>/dev/null; done |
+    grep -vxE 'pipewire|wireplumber' | sort -u | paste -sd, -)
+fi
 
 mic=$(python3 -I -c '
 import json, os, subprocess
