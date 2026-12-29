@@ -8,6 +8,7 @@ import Quickshell.Hyprland
 import Quickshell.Services.Pipewire
 import Quickshell.Services.UPower
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../Icons.js" as Icons
 import "../Pages.js" as Pages
@@ -201,7 +202,7 @@ Item {
       flick.contentY = Math.min(Math.max(0, flick.contentHeight - flick.height), top + it.height + m - flick.height)
   }
 
-  readonly property color fg: Color.menu.text
+  readonly property color fg: Commons.Color.menu.text
   function dimText(a) { return Qt.rgba(fg.r, fg.g, fg.b, a) }
 
   // ================================================================ Wi-Fi / wired
@@ -904,7 +905,7 @@ Item {
         property bool hasCursor: false
         function ccActivate() { q.openPage("power") }
         border.width: hasCursor ? 2 : 0
-        border.color: Color.accent
+        border.color: Commons.Color.accent
         MouseArea { id: batMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: q.openPage("power") }
         PanelToolTip {
           visible: batMouse.containsMouse || batChip.hasCursor
@@ -1295,7 +1296,7 @@ Item {
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
           text: q.pageInfo.icon || ""
-          color: Color.accent
+          color: Commons.Color.accent
           font.family: Style.font.family
           font.pixelSize: Style.font.icon
         }
@@ -1350,7 +1351,7 @@ Item {
         id: search
         width: parent.width
         placeholderText: "Search settings"
-        foreground: Color.menu.text
+        foreground: Commons.Color.menu.text
         property bool ccFocusable: visible
         property bool hasCursor: false
         function ccActivate() { forceActiveFocus() }
@@ -1534,7 +1535,7 @@ Item {
         leftPadding: Style.space(10)
         topPadding: Style.space(2)
         text: "Output"
-        color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.62)
+        color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.62)
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.bodySmall
       }
@@ -1557,7 +1558,7 @@ Item {
         leftPadding: Style.space(10)
         topPadding: Style.space(10)
         text: "Input"
-        color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.62)
+        color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.62)
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.bodySmall
       }
@@ -1582,7 +1583,7 @@ Item {
         leftPadding: Style.space(10)
         topPadding: Style.space(10)
         text: "Apps"
-        color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.62)
+        color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.62)
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.bodySmall
       }
@@ -1690,7 +1691,7 @@ Item {
             anchors.leftMargin: Style.space(10)
             anchors.verticalCenter: parent.verticalCenter
             text: modelData.t
-            color: Color.menu.text
+            color: Commons.Color.menu.text
             font.family: Style.font.menuFamily
             font.pixelSize: Style.font.body
           }
@@ -1709,7 +1710,7 @@ Item {
               anchors.verticalCenter: parent.verticalCenter
               horizontalAlignment: Text.AlignHCenter
               text: q.hm12(q.nl[modelData.k])
-              color: Color.menu.text
+              color: Commons.Color.menu.text
               font.family: Style.font.menuFamily
               font.pixelSize: Style.font.body
               font.bold: true
@@ -1727,7 +1728,7 @@ Item {
         leftPadding: Style.space(10)
         topPadding: Style.space(8)
         text: "Warmth: " + (q.nl.temp || 4500) + " K"
-        color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.62)
+        color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.62)
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.bodySmall
       }
@@ -1747,7 +1748,7 @@ Item {
         leftPadding: Style.space(10)
         topPadding: Style.space(8)
         text: "Brightness while on: " + (q.nl.dim || 100) + "%"
-        color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.62)
+        color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.62)
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.bodySmall
       }
@@ -1892,7 +1893,7 @@ Item {
             required property var modelData
             text: modelData < 60 ? modelData + " min" : "1 hour"
             bordered: true
-            foreground: Color.menu.text
+            foreground: Commons.Color.menu.text
             fontSize: Style.font.bodySmall
             property bool ccFocusable: visible
             function ccActivate() { clicked() }
@@ -1909,7 +1910,7 @@ Item {
           id: reminderText
           width: parent.width - reminderMinutes.width - addBtn.width - Style.space(12)
           placeholderText: "Message (optional)"
-          foreground: Color.menu.text
+          foreground: Commons.Color.menu.text
           property bool ccFocusable: visible
           property bool hasCursor: false
           function ccActivate() { forceActiveFocus() }
@@ -1919,7 +1920,7 @@ Item {
           id: reminderMinutes
           width: Style.space(64)
           placeholderText: "min"
-          foreground: Color.menu.text
+          foreground: Commons.Color.menu.text
           property bool ccFocusable: visible
           property bool hasCursor: false
           function ccActivate() { forceActiveFocus() }
@@ -1929,7 +1930,7 @@ Item {
           id: addBtn
           text: "Set"
           bordered: true
-          foreground: Color.menu.text
+          foreground: Commons.Color.menu.text
           fontSize: Style.font.bodySmall
           property bool ccFocusable: visible
           function ccActivate() { clicked() }

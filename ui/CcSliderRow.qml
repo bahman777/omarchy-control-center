@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Row with a slider and a live value readout. `moved` fires while dragging,
@@ -42,10 +43,10 @@ CcRow {
       maximum: root.to
       step: root.stepSize
       integer: root.integer
-      trackColor: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.15)
-      fillColor: Color.accent
-      knobColor: Color.menu.text
-      tickColor: Color.menu.background
+      trackColor: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.15)
+      fillColor: Commons.Color.accent
+      knobColor: Commons.Color.menu.text
+      tickColor: Commons.Color.menu.background
       onMoved: function(v) { root.moved(v) }
       onReleased: function(v) { root.committed(v) }
       CcWheelScroll {}
@@ -56,7 +57,7 @@ CcRow {
     horizontalAlignment: Text.AlignRight
     anchors.verticalCenter: parent ? parent.verticalCenter : undefined
     text: root.valueText
-    color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.62)
+    color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.62)
     font.pixelSize: Style.font.bodySmall
   }
 }

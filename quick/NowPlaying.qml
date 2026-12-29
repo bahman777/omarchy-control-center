@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Widgets
 import Quickshell.Services.Mpris
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Now Playing card: album cover, title/artist, a progress bar you can click to
@@ -23,7 +24,7 @@ Rectangle {
     return players.length ? players[0] : null
   }
   readonly property bool hasTrack: !!player && String(player.trackTitle || "") !== ""
-  readonly property color fg: Color.menu.text
+  readonly property color fg: Commons.Color.menu.text
 
   // The last track shown, kept by the bar widget (this card is rebuilt each
   // time the panel opens). When the player stops — end of the queue, say —
@@ -217,7 +218,7 @@ Rectangle {
             width: parent.width * parent.parent.frac
             height: parent.height
             radius: parent.radius
-            color: Color.accent
+            color: Commons.Color.accent
           }
         }
         MouseArea {

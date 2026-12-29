@@ -10,6 +10,7 @@ import Quickshell.Services.Pipewire
 import Quickshell.Services.UPower
 import Quickshell.Services.Mpris
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "quick"
 import "Icons.js" as Icons
@@ -293,8 +294,8 @@ Panel {
       root.themeColors = out
     }
   }
-  Connections { target: Color; function onForegroundChanged() { themeColorsFile.reload() } }
-  readonly property color barFg: bar && bar.barForeground ? bar.barForeground : Color.bar.text
+  Connections { target: Commons.Color; function onForegroundChanged() { themeColorsFile.reload() } }
+  readonly property color barFg: bar && bar.barForeground ? bar.barForeground : Commons.Color.bar.text
   readonly property color dimFg: Qt.rgba(barFg.r, barFg.g, barFg.b, 0.4)
   readonly property color cRed: themeColors.red || "#e5484d"
   readonly property color cOrange: themeColors.orange || "#f5a524"
@@ -364,10 +365,10 @@ Panel {
   property real calendarDay: 0        // day the Calendar page opens on (0 = today)
   // Theme colours for the settings pages: Color isn't reliably available in
   // a page loaded through a cache-busting URL, so pages read these.
-  readonly property color fg: Color.menu.text
-  readonly property color accent: Color.accent
-  readonly property color urgent: Color.urgent
-  readonly property color bg: Color.menu.background
+  readonly property color fg: Commons.Color.menu.text
+  readonly property color accent: Commons.Color.accent
+  readonly property color urgent: Commons.Color.urgent
+  readonly property color bg: Commons.Color.menu.background
 
   // ---- Identify displays: a big number and name on every screen for 4 s.
   // Numbers follow the arrangement left to right, then top to bottom, the
@@ -399,8 +400,8 @@ Panel {
         width: Math.max(idNum.implicitWidth, idName.implicitWidth) + Style.space(64)
         height: idNum.implicitHeight + idName.implicitHeight + Style.space(40)
         radius: Style.space(18)
-        color: Qt.rgba(Color.background.r, Color.background.g, Color.background.b, 0.92)
-        border.color: Color.accent
+        color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.92)
+        border.color: Commons.Color.accent
         border.width: 3
         Column {
           anchors.centerIn: parent
@@ -408,7 +409,7 @@ Panel {
             id: idNum
             anchors.horizontalCenter: parent.horizontalCenter
             text: String(root.displayNumber(modelData.name))
-            color: Color.accent
+            color: Commons.Color.accent
             font.family: Style.font.menuFamily
             font.pixelSize: Style.space(110)
             font.bold: true
@@ -417,7 +418,7 @@ Panel {
             id: idName
             anchors.horizontalCenter: parent.horizontalCenter
             text: (String(modelData.model || "") || modelData.name) + "  ·  " + modelData.name
-            color: Color.foreground
+            color: Commons.Color.foreground
             font.family: Style.font.menuFamily
             font.pixelSize: Style.space(20)
           }
@@ -651,15 +652,15 @@ Panel {
         width: toastLabel.implicitWidth + Style.space(28)
         height: toastLabel.implicitHeight + Style.space(14)
         radius: height / 2
-        color: Color.tooltip.background
+        color: Commons.Color.tooltip.background
         border.width: 1
-        border.color: Color.tooltip.border
+        border.color: Commons.Color.tooltip.border
         Text {
           id: toastLabel
           anchors.centerIn: parent
           textFormat: Text.PlainText
           text: root.toastText
-          color: Color.tooltip.text
+          color: Commons.Color.tooltip.text
           font.family: Style.font.menuFamily
           font.pixelSize: Style.font.bodySmall
         }

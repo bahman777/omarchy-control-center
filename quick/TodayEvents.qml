@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // "Today" above the notifications: the next few events still to come today
@@ -11,7 +12,7 @@ Column {
   required property var svc          // NotifyService (calData)
   signal openCalendar(real dayMs)
 
-  readonly property color fg: Color.menu.text
+  readonly property color fg: Commons.Color.menu.text
   property real now: Date.now()
   Timer { interval: 30000; running: today.visible; repeat: true; triggeredOnStart: true; onTriggered: today.now = Date.now() }
 
@@ -100,7 +101,7 @@ Column {
         width: Style.space(4)
         height: parent.height - Style.space(14)
         radius: width / 2
-        color: (today.cals[ev.modelData.cal] || {}).color || Color.accent
+        color: (today.cals[ev.modelData.cal] || {}).color || Commons.Color.accent
       }
       Column {
         anchors.left: dot.right
@@ -122,7 +123,7 @@ Column {
           text: today.when(ev.modelData) + (ev.modelData.location && !ev.modelData.join ? " · " + ev.modelData.location : "")
           textFormat: Text.PlainText
           elide: Text.ElideRight
-          color: ev.modelData.start <= today.now && !ev.modelData.allDay ? Color.accent : Qt.rgba(today.fg.r, today.fg.g, today.fg.b, 0.62)
+          color: ev.modelData.start <= today.now && !ev.modelData.allDay ? Commons.Color.accent : Qt.rgba(today.fg.r, today.fg.g, today.fg.b, 0.62)
           font.family: Style.font.menuFamily
           font.pixelSize: Style.font.bodySmall
         }

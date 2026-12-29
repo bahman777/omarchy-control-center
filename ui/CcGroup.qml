@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 
+import qs.Commons as Commons
 // A titled, rounded "boxed list" of rows, like a GNOME Settings group.
 Column {
   id: root
@@ -34,7 +35,7 @@ Column {
         width: parent.width
         visible: root.subtitle !== ""
         text: root.subtitle
-        color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.62)
+        color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.62)
         font.pixelSize: Style.font.caption
         wrapMode: Text.WordWrap
         elide: Text.ElideNone
@@ -53,9 +54,9 @@ Column {
     height: box.implicitHeight
     visible: box.children.length > 0
     radius: Math.max(8, Style.cornerRadius)
-    color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.045)
+    color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.045)
     border.width: 1
-    border.color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.10)
+    border.color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.10)
     clip: true
     Column { id: box; width: parent.width }
   }

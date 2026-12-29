@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Small round toggle with a label underneath, for the less-used quick
@@ -22,7 +23,7 @@ Item {
   property bool hasCursor: false
   function ccActivate() { menuOnly ? menuRequested() : toggled() }
 
-  readonly property color fg: Color.menu.text
+  readonly property color fg: Commons.Color.menu.text
   implicitHeight: circle.height + Style.space(4) + caption.implicitHeight
 
   Rectangle {
@@ -30,9 +31,9 @@ Item {
     anchors.horizontalCenter: parent.horizontalCenter
     width: Style.space(46); height: width
     radius: Style.cornerRadius > 0 ? width / 2 : 0
-    color: chip.active ? Color.accent : Qt.rgba(chip.fg.r, chip.fg.g, chip.fg.b, mouse.containsMouse ? 0.16 : 0.08)
+    color: chip.active ? Commons.Color.accent : Qt.rgba(chip.fg.r, chip.fg.g, chip.fg.b, mouse.containsMouse ? 0.16 : 0.08)
     border.width: chip.hasCursor || chip.expanded ? 2 : 0
-    border.color: chip.active ? chip.fg : Color.accent
+    border.color: chip.active ? chip.fg : Commons.Color.accent
     Behavior on color { ColorAnimation { duration: Style.duration(120) } }
     GlassShadow {}
     Glass { strong: chip.active }
@@ -40,7 +41,7 @@ Item {
       anchors.centerIn: parent
       textFormat: Text.PlainText
       text: chip.icon
-      color: chip.active ? Qt.rgba(Color.menu.background.r, Color.menu.background.g, Color.menu.background.b, 1) : chip.fg
+      color: chip.active ? Qt.rgba(Commons.Color.menu.background.r, Commons.Color.menu.background.g, Commons.Color.menu.background.b, 1) : chip.fg
       font.family: Style.font.family
       font.pixelSize: Style.font.icon
     }
@@ -49,7 +50,7 @@ Item {
       visible: chip.hasMenu && !chip.menuOnly
       width: Style.space(6); height: width; radius: width / 2
       anchors { right: parent.right; bottom: parent.bottom; rightMargin: Style.space(3); bottomMargin: Style.space(3) }
-      color: chip.active ? Qt.rgba(Color.menu.background.r, Color.menu.background.g, Color.menu.background.b, 0.6) : Qt.rgba(chip.fg.r, chip.fg.g, chip.fg.b, 0.4)
+      color: chip.active ? Qt.rgba(Commons.Color.menu.background.r, Commons.Color.menu.background.g, Commons.Color.menu.background.b, 0.6) : Qt.rgba(chip.fg.r, chip.fg.g, chip.fg.b, 0.4)
     }
   }
   Text {

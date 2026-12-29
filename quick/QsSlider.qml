@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../ui"
 
@@ -64,7 +65,7 @@ Item {
     onReleased: function(v) { row.committed(v) }
     CcWheelScroll {}
 
-    readonly property color fillTint: row.muted ? Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.4) : Color.accent
+    readonly property color fillTint: row.muted ? Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.4) : Commons.Color.accent
     readonly property real grooveX: knobSize / 2
     readonly property real grooveW: width - knobSize
     // Groove: recessed, darker at the top.
@@ -74,7 +75,7 @@ Item {
       height: slider.trackHeight; radius: height / 2
       gradient: Gradient {
         GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.30) }
-        GradientStop { position: 1.0; color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.12) }
+        GradientStop { position: 1.0; color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.12) }
       }
       border.width: 1
       border.color: Qt.rgba(0, 0, 0, 0.18)
@@ -125,7 +126,7 @@ Item {
     icon: ""
     active: row.expanded
     rotation: row.expanded ? 90 : 0
-    color: row.expanded ? Color.accent : "transparent"
+    color: row.expanded ? Commons.Color.accent : "transparent"
     tip: row.menuTip
     onClicked: row.menuRequested()
   }

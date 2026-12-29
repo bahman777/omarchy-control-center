@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell.Io
 import qs.Commons
 
+import qs.Commons as Commons
 // Internet speed test inside the panel: download, then upload, with live
 // readouts. Uses Omarchy's own client (omarchy-network-speedtest), which
 // streams one Mbps reading per line.
@@ -50,7 +51,7 @@ CcGroup {
       : root.down < 0 ? "Measure your connection" : "Last result"
     subtitle: root.error !== "" ? root.error
       : "↓ " + root.fmt(root.down) + "    ↑ " + root.fmt(root.up)
-    subtitleColor: root.error !== "" ? Color.urgent : Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.62)
+    subtitleColor: root.error !== "" ? Commons.Color.urgent : Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.62)
     CcButton {
       text: root.running ? "Stop" : (root.down < 0 ? "Start" : "Run again")
       onClicked: root.running ? root.stop() : root.start()

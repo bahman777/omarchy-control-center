@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import qs.Commons
 
+import qs.Commons as Commons
 // The current theme's backgrounds plus your own (the same two folders
 // `omarchy theme bg next` cycles through), as thumbnails. Clicking one sets
 // it with Omarchy's command; the one in use is outlined. Thumbnails come from
@@ -18,7 +19,7 @@ Column {
   property var items: []          // [{ path, name, video, thumb }]
   property string current: ""
   property bool loading: false
-  readonly property color fg: Color.menu.text
+  readonly property color fg: Commons.Color.menu.text
   spacing: Style.space(8)
   width: parent ? parent.width : 300
 
@@ -83,7 +84,7 @@ Column {
         radius: Style.space(8)
         color: Qt.rgba(grid.fg.r, grid.fg.g, grid.fg.b, 0.08)
         border.width: isCurrent ? 3 : (mouse.containsMouse ? 1 : 0)
-        border.color: isCurrent ? Color.accent : Qt.rgba(grid.fg.r, grid.fg.g, grid.fg.b, 0.4)
+        border.color: isCurrent ? Commons.Color.accent : Qt.rgba(grid.fg.r, grid.fg.g, grid.fg.b, 0.4)
         clip: true
         Image {
           anchors.fill: parent
@@ -125,11 +126,11 @@ Column {
           visible: tile.isCurrent
           anchors { right: parent.right; bottom: parent.bottom; margins: Style.space(6) }
           width: Style.space(18); height: width; radius: width / 2
-          color: Color.accent
+          color: Commons.Color.accent
           Text {
             anchors.centerIn: parent
             text: ""
-            color: Qt.rgba(Color.menu.background.r, Color.menu.background.g, Color.menu.background.b, 1)
+            color: Qt.rgba(Commons.Color.menu.background.r, Commons.Color.menu.background.g, Commons.Color.menu.background.b, 1)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
           }
@@ -150,7 +151,7 @@ Column {
           radius: parent.radius
           color: "transparent"
           border.width: tile.hasCursor ? 2 : 0
-          border.color: Color.accent
+          border.color: Commons.Color.accent
         }
       }
     }

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // A small dialog over the whole panel for anything you have to type (a Wi-Fi
@@ -31,7 +32,7 @@ Item {
   // Called after it closes, to hand the keyboard back to the panel.
   property var restoreFocus: null
 
-  readonly property color fg: Color.menu.text
+  readonly property color fg: Commons.Color.menu.text
 
   function ask(opts, cb) {
     opts = opts || {}
@@ -82,7 +83,7 @@ Item {
       width: Math.min(sheet.width - Style.space(32), Style.space(420))
       height: col.implicitHeight + Style.space(36)
       radius: Style.cornerRadius > 0 ? Style.space(16) : 0
-      color: Qt.rgba(Color.menu.background.r, Color.menu.background.g, Color.menu.background.b, 1)
+      color: Qt.rgba(Commons.Color.menu.background.r, Commons.Color.menu.background.g, Commons.Color.menu.background.b, 1)
       border.width: 1
       border.color: Qt.rgba(sheet.fg.r, sheet.fg.g, sheet.fg.b, 0.18)
       GlassShadow { depth: 4 }

@@ -1,15 +1,16 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // One row in a CcGroup: optional icon, title, subtitle, and trailing controls.
 Item {
   id: row
   property string icon: ""
-  property color iconColor: Color.menu.text
+  property color iconColor: Commons.Color.menu.text
   property string title: ""
   property string subtitle: ""
-  property color subtitleColor: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.62)
+  property color subtitleColor: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.62)
   property bool clickable: false
   property bool selected: false
   property bool dim: false
@@ -43,10 +44,10 @@ Item {
 
   Rectangle {
     anchors.fill: parent
-    color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b,
+    color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b,
                    row.selected ? 0.09 : ((mouse.containsMouse || row.hasCursor) && row.clickable ? 0.06 : 0))
     border.width: row.hasCursor ? 2 : 0
-    border.color: Color.accent
+    border.color: Commons.Color.accent
   }
 
   Rectangle {
@@ -55,7 +56,7 @@ Item {
     anchors.leftMargin: Style.spacing.rowPaddingX
     anchors.rightMargin: Style.spacing.rowPaddingX
     height: 1
-    color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.08)
+    color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.08)
   }
 
   MouseArea {
@@ -125,7 +126,7 @@ Item {
     anchors.rightMargin: Style.spacing.rowPaddingX
     anchors.verticalCenter: parent.verticalCenter
     text: row.external ? String.fromCodePoint(0xF03CC) : "\uf054"
-    color: Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.62)
+    color: Qt.rgba(Commons.Color.menu.text.r, Commons.Color.menu.text.g, Commons.Color.menu.text.b, 0.62)
     font.family: Style.font.family
     font.pixelSize: row.external ? Style.font.body : Style.font.caption
   }

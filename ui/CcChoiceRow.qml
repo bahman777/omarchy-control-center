@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Row with a segmented "pick one" control (short lists) or a dropdown (long).
@@ -31,8 +32,8 @@ CcRow {
     anchors.verticalCenter: parent ? parent.verticalCenter : undefined
     options: root.options
     value: root.value
-    foreground: Color.menu.text
-    background: Color.menu.background
+    foreground: Commons.Color.menu.text
+    background: Commons.Color.menu.background
     fontFamily: Style.font.menuFamily
     fontSize: Style.font.bodySmall
     onChanged: function(v) { root.picked(v) }
@@ -46,7 +47,7 @@ CcRow {
     showLabel: false
     options: root.options
     value: root.value
-    foreground: Color.menu.text
+    foreground: Commons.Color.menu.text
     fontFamily: Style.font.menuFamily
     onChanged: function(v) { root.picked(v) }
   }

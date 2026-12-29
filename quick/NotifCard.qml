@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Widgets
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // One notification: icon or image, app and time, summary, body, action
@@ -22,7 +23,7 @@ Rectangle {
   property bool hasCursor: false
   function ccActivate() { svc.activate(row.id) }
 
-  readonly property color fg: popup ? Color.notifications.text : Color.menu.text
+  readonly property color fg: popup ? Commons.Color.notifications.text : Commons.Color.menu.text
   readonly property bool critical: row.urgency === 2
 
   width: parent ? parent.width : Style.space(380)
@@ -32,10 +33,10 @@ Rectangle {
   color: popup
     // Pop-ups follow the theme's [notifications] colours, alpha included, like
     // Omarchy's own notifications (glass themes blur the layer behind them).
-    ? Color.notifications.background
+    ? Commons.Color.notifications.background
     : Qt.rgba(fg.r, fg.g, fg.b, hover.containsMouse || hasCursor ? 0.10 : 0.06)
   border.width: hasCursor ? 2 : (popup ? 1 : 0)
-  border.color: hasCursor ? Color.accent : (critical ? Color.urgent : (popup ? Color.notifications.border : Color.popups.border))
+  border.color: hasCursor ? Commons.Color.accent : (critical ? Commons.Color.urgent : (popup ? Commons.Color.notifications.border : Commons.Color.popups.border))
 
   function ago(ms) {
     var s = Math.max(0, Math.round((Date.now() - ms) / 1000))
@@ -88,7 +89,7 @@ Rectangle {
           visible: !img.visible
           textFormat: Text.PlainText
           text: String.fromCodePoint(0xF009A)
-          color: card.critical ? Color.urgent : Color.accent
+          color: card.critical ? Commons.Color.urgent : Commons.Color.accent
           font.family: Style.font.family
           font.pixelSize: Style.font.iconLarge
         }

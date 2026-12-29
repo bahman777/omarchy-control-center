@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // GNOME-style quick toggle pill: icon, title, subtitle; the body toggles,
@@ -24,16 +25,16 @@ Rectangle {
   property bool hasCursor: false
   function ccActivate() { menuOnly ? menuRequested() : toggled() }
 
-  readonly property color fg: Color.menu.text
-  readonly property color ink: active ? Qt.rgba(Color.menu.background.r, Color.menu.background.g, Color.menu.background.b, 1) : fg
+  readonly property color fg: Commons.Color.menu.text
+  readonly property color ink: active ? Qt.rgba(Commons.Color.menu.background.r, Commons.Color.menu.background.g, Commons.Color.menu.background.b, 1) : fg
 
   height: Style.space(54)
   radius: Style.cornerRadius > 0 ? height / 2 : 0
-  color: active ? Color.accent
+  color: active ? Commons.Color.accent
     : Qt.rgba(fg.r, fg.g, fg.b, bodyMouse.containsMouse || chevMouse.containsMouse ? 0.14 : 0.08)
   opacity: busy ? 0.7 : 1
   border.width: hasCursor ? 2 : 0
-  border.color: active ? Color.menu.text : Color.accent
+  border.color: active ? Commons.Color.menu.text : Commons.Color.accent
   Behavior on color { ColorAnimation { duration: Style.duration(120) } }
 
   readonly property bool splitMenu: hasMenu && !menuOnly
@@ -112,7 +113,7 @@ Rectangle {
       radius: pill.radius
       color: "transparent"
       border.width: chevItem.hasCursor ? 2 : 0
-      border.color: pill.active ? Color.menu.text : Color.accent
+      border.color: pill.active ? Commons.Color.menu.text : Commons.Color.accent
     }
     Rectangle {
       anchors.left: parent.left
