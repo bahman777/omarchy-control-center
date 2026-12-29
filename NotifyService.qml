@@ -364,6 +364,18 @@ Scope {
   }
 
   // ------------------------------------------------------------ night light
+  // Omarchy's night light service reads hyprsunset once at startup (often
+  // before hyprsunset is listening) and never again, so the schedule's own
+  // 20:00/06:00 switches left the bar and menus showing the wrong state.
+  Timer {
+    interval: 60000; running: true; repeat: true
+    onTriggered: Quickshell.execDetached(["omarchy-shell", "-q", "nightlight", "refresh"])
+  }
+  Timer {   // once shortly after login, when hyprsunset has started
+    interval: 8000; running: true; repeat: false
+    onTriggered: Quickshell.execDetached(["omarchy-shell", "-q", "nightlight", "refresh"])
+  }
+
   // "Sunset to sunrise" times drift with the seasons: re-apply once a day,
   // around midday, so a reload never undoes an evening on/off.
   Timer {
