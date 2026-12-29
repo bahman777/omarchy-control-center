@@ -792,7 +792,11 @@ Item {
       var file = lines.filter(function(l) { return q.chargeFileRe.test(l) })[0] || ""
       q.chargeFile = file
       if (!file || !q.hasBattery) { q.chargeLimit = -1; return }
-      q.qc.runner.run(["cat", "--", file], function(c2, v) { var n = parseInt(String(v), 10); q.chargeLimit = c2 === 0 && n > 0 ? n : -1 })
+      // Some drivers (the T2 Macs' macsmc-power) report 0 for "no limit": that is charging to 100%.
+      q.qc.runner.run(["cat", "--", file], function(c2, v) {
+        var n = parseInt(String(v), 10)
+        q.chargeLimit = c2 === 0 && n >= 0 && n <= 100 ? (n === 0 ? 100 : n) : -1
+      })
     })
     // The remembered limit (to switch back to) is only ever a number here.
     qc.runner.run(["cat", "--", chargeStateFile], function(code, out) {
@@ -813,7 +817,7 @@ Item {
       // switch back to is remembered only after that.
       q.qc.runner.run(["cat", "--", file], function(c2, v) {
         var now = String(v).trim()
-        var ok = c2 === 0 && /^\d{1,3}$/.test(now) && Number(now) === n
+        var ok = c2 === 0 && /^\d{1,3}$/.test(now) && (Number(now) === n || (n === 100 && Number(now) === 0))
         if (ok && old >= 20 && old < 100 && old !== n)
           q.qc.runner.run(["sh", "-c", "umask 077; mkdir -p -- \"$(dirname -- \"$1\")\" && printf '%s\\n' \"$2\" > \"$1\"", "sh", q.chargeStateFile, String(old)], null)
         if (!ok) q.qc.notify("Battery", code === 126 || code === 127 ? "Charge limit unchanged (cancelled)" : "Couldn't change the charge limit")
