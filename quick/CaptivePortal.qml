@@ -3,16 +3,16 @@ import Quickshell
 import Quickshell.Io
 
 // Hotel / airport / airplane Wi-Fi: when NetworkManager finds a sign-in page
-// ("portal"), open it automatically, the way macOS does. Omarchy's own
-// omarchy-network-captive-portal does the work: it pauses a Tailscale exit
-// node (which would otherwise tunnel the sign-in page past the hotel and
-// never show it), opens the page in a small window, closes it once online and
-// turns the exit node back on. It holds a lock, so a second call only brings
-// the window back.
+// ("portal"), show a notification with a "Sign in" button. Only that click
+// (an explicit user action, as in Omarchy's own network panel) runs
+// omarchy-network-captive-portal, because the helper pauses a Tailscale exit
+// node and MagicDNS while the page is open (they would otherwise tunnel the
+// sign-in page past the hotel), then turns them back on once online. It holds
+// a lock, so a second click only brings the window back.
 //
 // Listens to `nmcli monitor` (NetworkManager's own change events), so nothing
-// polls. Opens once per transition into "portal": joining a hotel network, or
-// the hotel's sign-in running out later in the day.
+// polls. Notifies once per transition into "portal": joining a hotel network,
+// or the hotel's sign-in running out later in the day.
 Scope {
   id: portal
 
@@ -23,13 +23,28 @@ Scope {
   property bool started: false
 
   function open() {
+    // argv, and a fixed HTTP URL: nothing from the portal is trusted
     Quickshell.execDetached(["omarchy-network-captive-portal", probeUrl])
   }
 
   function set(state) {
     var was = connectivity
     connectivity = state
-    if (started && state === "portal" && was !== "portal") open()
+    if (started && state === "portal" && was !== "portal" && !ask.running) ask.running = true
+  }
+
+  // The notification; notify-send prints the chosen action's name and exits
+  // when it is clicked or dismissed. Nothing runs unless "Sign in" is pressed.
+  Process {
+    id: ask
+    command: ["notify-send", "--app-name=Wi-Fi", "--icon=network-wireless",
+              "--action=signin=Sign in",
+              "Wi-Fi sign-in required",
+              "This network wants you to sign in. Signing in pauses a Tailscale exit node and MagicDNS until you're online."]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: if (String(text).trim() === "signin" && portal.connectivity === "portal") portal.open()
+    }
   }
 
   // Current state once at start-up (no auto-open for a portal that was

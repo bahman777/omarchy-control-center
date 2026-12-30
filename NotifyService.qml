@@ -60,7 +60,8 @@ Scope {
   }
   Process { running: true; command: ["mkdir", "-p", svc.stateDir] }
 
-  // Hotel / airport Wi-Fi sign-in pages open by themselves (quick/CaptivePortal.qml).
+  // Hotel / airport Wi-Fi: a "Sign in" notification when a sign-in page is
+  // detected; the sign-in window opens only on that click (quick/CaptivePortal.qml).
   CaptivePortal { id: captivePortal }
 
   // ------------------------------------------------------------ ownership
